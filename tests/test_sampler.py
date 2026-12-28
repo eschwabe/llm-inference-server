@@ -1,6 +1,7 @@
 import torch
 
-from core.sampler import greedy, sample
+from core.request import Request
+from core.sampler import choose, greedy, sample
 
 LOGITS = torch.log(torch.tensor([[0.5, 0.3, 0.15, 0.05]]))
 
@@ -11,8 +12,11 @@ def draw(count=4000, **options):
     return torch.bincount(picks, minlength=4) / count
 
 
-def test_zero_temperature_is_greedy():
-    assert sample(LOGITS, 0).tolist() == greedy(LOGITS).tolist() == [0]
+def test_each_row_follows_its_own_request():
+    rows = LOGITS.expand(4, -1)
+    done = Request([1], 5, temperature=1.0, finish_reason="length")
+    requests = [Request([1], 5), Request([1], 5, temperature=1.0, top_p=0.01), done, None]
+    assert choose(rows, requests)[:2] == greedy(rows)[:2].tolist() == [0, 0]
 
 
 def test_sampling_follows_the_probabilities():

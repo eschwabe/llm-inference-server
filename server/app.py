@@ -69,7 +69,6 @@ async def follow(
 
 def create_app(engine: Engine, tokenizer: Tokenizer, name: str, end_tokens=()) -> fastapi.FastAPI:
     vocab = engine.scheduler.model.config.vocab_size
-    max_length = engine.scheduler.max_length
 
     @asynccontextmanager
     async def lifespan(_):
@@ -96,10 +95,11 @@ def create_app(engine: Engine, tokenizer: Tokenizer, name: str, end_tokens=()) -
     async def completions(body: CompletionBody, http: fastapi.Request):
         if body.model not in (None, name):
             return error(404, f"this server runs {name}")
-        prompt = tokenizer.encode(body.prompt).ids if isinstance(body.prompt, str) else body.prompt
-        if not prompt:
-            return error(400, "the prompt is empty")
-        if min(prompt) < 0 or max(prompt) >= vocab:
+        prompt = body.prompt
+        if isinstance(prompt, str):
+            # Off this thread, because a very long text would hold up everyone's tokens.
+            prompt = (await asyncio.to_thread(tokenizer.encode, prompt)).ids
+        if any(not 0 <= token < vocab for token in prompt):
             return error(400, f"token IDs must be from 0 to {vocab - 1}")
         request = Request(
             prompt=prompt,
@@ -109,8 +109,10 @@ def create_app(engine: Engine, tokenizer: Tokenizer, name: str, end_tokens=()) -
             seed=body.seed,
             end_tokens=frozenset() if body.ignore_eos else frozenset(end_tokens),
         )
-        if request.length > max_length:
-            return error(400, f"prompt and output need {request.length} of {max_length} tokens")
+        try:
+            engine.check(request)
+        except ValueError as problem:
+            return error(400, str(problem))
         if engine.failed:
             return error(503, "the engine stopped")
 
@@ -152,8 +154,9 @@ def create_app(engine: Engine, tokenizer: Tokenizer, name: str, end_tokens=()) -
 
         if body.stream:
             return StreamingResponse(stream(), media_type="text/event-stream")
-        async for _, last in follow(engine, request, http):
-            reason = last
+        async for _ in follow(engine, request, http):
+            pass
+        reason = request.finish_reason
         if reason == "error":
             return error(500, "the engine stopped")
         return {

@@ -3,7 +3,7 @@ import torch
 from transformers import Qwen3Config, Qwen3ForCausalLM
 
 from core.model import Config, Qwen3
-from server.weights import load_config, load_weights, model_dir
+from server.weights import load_model, model_dir
 
 # Qwen3's shape at a size that runs in milliseconds. The sizes all differ, so a swapped
 # dimension fails instead of passing by luck.
@@ -55,4 +55,4 @@ def real_model_dir():
 
 @pytest.fixture(scope="session")
 def real_model(real_model_dir):
-    return Qwen3(Config.from_dict(load_config(real_model_dir)), load_weights(real_model_dir))
+    return load_model(real_model_dir)

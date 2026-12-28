@@ -1,14 +1,14 @@
 """core/model.py must agree with transformers."""
 
-import json
 from pathlib import Path
 
 import pytest
 import torch
 from safetensors.torch import load_file
 
+from tests.prompts import PROMPTS
+
 ROOT = Path(__file__).parent.parent
-PROMPTS = json.loads((ROOT / "tests" / "prompts.json").read_text())
 REFERENCE = ROOT / "data" / "reference_logits.safetensors"
 
 

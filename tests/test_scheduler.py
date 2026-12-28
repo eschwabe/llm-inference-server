@@ -1,6 +1,4 @@
-import json
 import random
-from pathlib import Path
 
 import pytest
 import torch
@@ -9,8 +7,8 @@ from core.batch import PaddedCache, pad
 from core.generate import generate
 from core.request import Request
 from core.scheduler import SerialScheduler, StaticScheduler
+from tests.prompts import PROMPTS
 
-PROMPTS = json.loads((Path(__file__).parent / "prompts.json").read_text())
 BATCHED = [StaticScheduler]
 
 

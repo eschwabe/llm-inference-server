@@ -56,11 +56,9 @@ def rotate(x: Tensor, cos: Tensor, sin: Tensor) -> Tensor:
     return x * cos + torch.cat([-second, first], dim=-1) * sin
 
 
-def causal_mask(new: int, total: int, device) -> Tensor | None:
-    """Which of `total` tokens each of the `new` last ones may see: itself and all before it."""
-    if new == 1:
-        return None  # a single new token may see everything
-    return torch.ones(new, total, dtype=torch.bool, device=device).tril(total - new)
+def look_back(positions: Tensor, width: int) -> Tensor:
+    """What each position may see, itself and all before it: [B, T] to [B, 1, T, width]."""
+    return (torch.arange(width, device=positions.device) <= positions[..., None])[:, None]
 
 
 class Qwen3:
@@ -101,10 +99,12 @@ class Qwen3:
         c = self.config
         T = tokens.shape[1]
         if cache:
-            positions, mask = cache.positions(T), cache.mask(T)
+            positions, mask = cache.begin(T)
         else:
             positions = torch.arange(T, device=tokens.device)[None]
-            mask = causal_mask(T, T, tokens.device)
+            mask = look_back(positions, T)
+        # One row per query, with the queries lined up as `attention` does it.
+        mask = mask.repeat(1, 1, c.num_attention_heads // c.num_key_value_heads, 1)
         cos, sin = rope_table(positions, c.head_dim, c.rope_theta)
         rope = cos.to(self.dtype), sin.to(self.dtype)
 
@@ -127,7 +127,7 @@ class Qwen3:
         layer: dict[str, Tensor],
         x: Tensor,
         rope: tuple[Tensor, Tensor],
-        mask: Tensor | None = None,
+        mask: Tensor,
         store=None,
     ) -> Tensor:
         """Let each token gather information from itself and the tokens before it."""
@@ -142,15 +142,15 @@ class Qwen3:
         v = heads("v_proj").transpose(1, 2)
         q, k = rotate(q, *rope), rotate(k, *rope)
         if store:
-            k, v = store(k, v)  # now includes every earlier token
+            k, v = store(k, v)  # now includes the earlier tokens
 
         # Grouped-query attention: several query heads share one key and value head, which makes
-        # the cache smaller. Repeat the shared heads so each query head has a partner.
+        # the cache smaller. Line the sharing heads' queries up as extra rows, since repeating the
+        # keys and values instead would copy the whole cache at every step.
         share = c.num_attention_heads // c.num_key_value_heads
-        k = k.repeat_interleave(share, dim=1)
-        v = v.repeat_interleave(share, dim=1)
-
+        q = q.reshape(B, c.num_key_value_heads, share * T, c.head_dim)
         out = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
+        out = out.view(B, c.num_attention_heads, T, c.head_dim)
         return F.linear(out.transpose(1, 2).reshape(B, T, -1), layer["self_attn.o_proj"])
 
     def feed_forward(self, layer: dict[str, Tensor], x: Tensor) -> Tensor:

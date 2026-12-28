@@ -1,6 +1,8 @@
 """KV cache: keep each token's keys and values so they are computed once.
 
-Shapes: L layers, B batch, H key/value heads, T tokens, D values per head.
+A cache tells the model three things about a step, in this order: `begin` says where the new tokens
+sit and what they may look at, `store` adds one layer's keys and values and returns all it may look
+at, and `advance` counts the tokens once every layer has them.
 """
 
 import heapq
@@ -8,40 +10,54 @@ import heapq
 import torch
 from torch import Tensor
 
-from core.model import Config, causal_mask
+from core.model import Qwen3, look_back
+
+# Reads are rounded up to this many tokens, and the mask hides the rest. On Apple GPUs PyTorch
+# prepares each new tensor shape separately, so a read that grew by one token every step would pay
+# for that every step.
+ROUND = 64
+
+
+def read_width(tokens: int, capacity: int) -> int:
+    return min(-(-tokens // ROUND) * ROUND, capacity)
+
+
+def allocate(model: Qwen3, rows: int, capacity: int) -> Tensor:
+    """Room for keys (or values): [layers, rows, heads, capacity, head_dim]."""
+    c = model.config
+    shape = (c.num_hidden_layers, rows, c.num_key_value_heads, capacity, c.head_dim)
+    return torch.zeros(shape, dtype=model.dtype, device=model.device)
 
 
 class KVCache:
-    """Keys and values for a batch whose sequences all have the same length.
+    """Keys and values for a batch whose rows all have the same length.
 
     The memory is reserved up front, so adding a token is a small write and never a copy.
     """
 
-    def __init__(self, config: Config, batch: int, capacity: int, dtype, device):
-        c = config
-        shape = (c.num_hidden_layers, batch, c.num_key_value_heads, capacity, c.head_dim)
-        self.keys = torch.zeros(shape, dtype=dtype, device=device)
-        self.values = torch.zeros(shape, dtype=dtype, device=device)
-        self.capacity = capacity
+    def __init__(self, model: Qwen3, batch: int, capacity: int):
+        self.keys = allocate(model, batch, capacity)
+        self.values = allocate(model, batch, capacity)
         self.length = 0
 
-    def positions(self, tokens: int) -> Tensor:
-        """Where the next tokens sit in their text: [1 or B, T]."""
-        return torch.arange(self.length, self.length + tokens, device=self.keys.device)[None]
-
-    def mask(self, tokens: int) -> Tensor | None:
-        """What the next tokens may look at. None means everything."""
-        return causal_mask(tokens, self.length + tokens, self.keys.device)
+    def begin(self, tokens: int) -> tuple[Tensor, Tensor]:
+        """Positions [1 or B, T], and a mask [1 or B, 1, T, width] of what each may look at."""
+        end = self.length + tokens
+        capacity = self.keys.shape[3]
+        if end > capacity:
+            raise ValueError(f"{end} tokens don't fit in a cache of {capacity}")
+        self.width = read_width(end, capacity)
+        positions = torch.arange(self.length, end, device=self.keys.device)[None]
+        return positions, look_back(positions, self.width)
 
     def store(self, layer: int, k: Tensor, v: Tensor) -> tuple[Tensor, Tensor]:
-        """Add this step's [B, H, T, D] and return everything the layer has seen so far."""
+        """Add this step's [B, heads, T, head_dim]. Returns what the mask covers."""
         end = self.length + k.shape[2]
         self.keys[layer, :, :, self.length : end] = k
         self.values[layer, :, :, self.length : end] = v
-        return self.keys[layer, :, :, :end], self.values[layer, :, :, :end]
+        return self.keys[layer, :, :, : self.width], self.values[layer, :, :, : self.width]
 
     def advance(self, tokens: int) -> None:
-        """Count a step's tokens, once every layer has stored them."""
         self.length += tokens
 
 
@@ -52,11 +68,9 @@ class SlotCache:
     taking in a prompt or the first few slots each adding one token.
     """
 
-    def __init__(self, model, slots: int, capacity: int):
-        c = model.config
-        shape = (c.num_hidden_layers, slots, c.num_key_value_heads, capacity, c.head_dim)
-        self.keys = torch.zeros(shape, dtype=model.dtype, device=model.device)
-        self.values = torch.zeros(shape, dtype=model.dtype, device=model.device)
+    def __init__(self, model: Qwen3, slots: int, capacity: int):
+        self.keys = allocate(model, slots, capacity)
+        self.values = allocate(model, slots, capacity)
         self.capacity = capacity
         self.lengths = [0] * slots
         self.free = list(range(slots))  # kept as a heap
@@ -72,48 +86,39 @@ class SlotCache:
         self.lengths[slot] = 0  # the old contents stay, but nothing can look at them
         heapq.heappush(self.free, slot)
 
-    def prefill(self, slot: int) -> "SlotView":
+    def one(self, slot: int) -> "SlotView":
+        """A step that adds any number of tokens to one slot."""
         return SlotView(self, slot, slot + 1, [slot])
 
-    def decode(self, slots: list[int]) -> "SlotView":
+    def many(self, slots: list[int]) -> "SlotView":
+        """A step that adds one token to each of these slots. Its rows are slots 0 to the last."""
         return SlotView(self, 0, max(slots) + 1, slots)
 
 
 class SlotView:
     """Rows `first` to `last` of a SlotCache for one model step. Only `active` slots advance."""
 
-    # Reads are rounded up to this many tokens. On Apple GPUs PyTorch prepares each new tensor
-    # shape separately, so a read that grew by one token every step would pay for that every step.
-    ROUND = 64
-
     def __init__(self, cache: SlotCache, first: int, last: int, active: list[int]):
         self.cache, self.first, self.last, self.active = cache, first, last, active
-        device = cache.keys.device
-        self.starts = torch.tensor(cache.lengths[first:last], device=device)
-        self.rows = torch.arange(first, last, device=device)
 
-    def positions(self, tokens: int) -> Tensor:
-        return self.starts[:, None] + torch.arange(tokens, device=self.starts.device)
-
-    def mask(self, tokens: int) -> Tensor:
-        longest = max(self.cache.lengths[self.first : self.last]) + tokens
-        self.total = min(-(-longest // self.ROUND) * self.ROUND, self.cache.capacity)
-        columns = torch.arange(self.total, device=self.starts.device)
-        return (columns <= self.positions(tokens)[:, :, None])[:, None]
+    def begin(self, tokens: int) -> tuple[Tensor, Tensor]:
+        cache, device = self.cache, self.cache.keys.device
+        end = max(cache.lengths[slot] for slot in self.active) + tokens
+        if end > cache.capacity:
+            raise ValueError(f"{end} tokens don't fit in a slot of {cache.capacity}")
+        self.width = read_width(end, cache.capacity)
+        starts = torch.tensor(cache.lengths[self.first : self.last], device=device)
+        self.rows = torch.arange(self.first, self.last, device=device)[:, None]
+        # An idle row writes too, just past its own end, where its next real token will go.
+        self.places = starts[:, None] + torch.arange(tokens, device=device)
+        return self.places, look_back(self.places, self.width)
 
     def store(self, layer: int, k: Tensor, v: Tensor) -> tuple[Tensor, Tensor]:
         keys, values = self.cache.keys[layer], self.cache.values[layer]
-        if self.last - self.first == 1:
-            start = self.cache.lengths[self.first]
-            keys[self.first, :, start : start + k.shape[2]] = k[0]
-            values[self.first, :, start : start + k.shape[2]] = v[0]
-        else:
-            # One token a row, each at its own place. An idle row writes too, just past its own
-            # end, where the next real token will overwrite it.
-            keys[self.rows, :, self.starts] = k[:, :, 0]
-            values[self.rows, :, self.starts] = v[:, :, 0]
+        keys[self.rows, :, self.places] = k.transpose(1, 2)
+        values[self.rows, :, self.places] = v.transpose(1, 2)
         rows = slice(self.first, self.last)
-        return keys[rows, :, : self.total], values[rows, :, : self.total]
+        return keys[rows, :, : self.width], values[rows, :, : self.width]
 
     def advance(self, tokens: int) -> None:
         for slot in self.active:

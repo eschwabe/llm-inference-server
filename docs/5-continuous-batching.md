@@ -12,16 +12,15 @@ engine loop does one thing per step:
 2. If someone is waiting and a slot is free, run that request's whole prompt.
 3. Otherwise, make one token for every request that has a slot.
 
+Steps 2 and 3 take turns when both have work, so a steady stream of new prompts slows the active
+requests but can't stop them.
+
 Rows of different lengths can share a step because each row has its own position and its own mask.
 Nothing is padded: a row's tokens start at column 0 of its slot, and the mask hides what lies beyond
 its length, including anything the slot's last owner left there.
 
-Two choices keep the step cheap:
-
-- **New requests take the lowest free slot.** The slots in use stay packed at the front, so decode
-  reads a plain slice of memory instead of copying scattered rows.
-- **Reads are rounded up to 64 tokens.** On Apple GPUs PyTorch prepares each new tensor shape
-  separately, and an exact read would have a new shape at every step.
+One choice keeps the step cheap: new requests take the lowest free slot. The slots in use stay
+packed at the front, so decode reads a plain slice of memory instead of copying scattered rows.
 
 ## What it still costs
 
@@ -40,4 +39,4 @@ Two choices keep the step cheap:
 ## Results
 
 Not measured yet. Run `python -m bench.loadgen mixed` against `--scheduler static` and
-`--scheduler continuous`, then `python -m bench.loadgen interruption`.
+`--scheduler continuous`. The `interruption` workload needs `--max-length 4352`.

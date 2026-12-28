@@ -7,10 +7,16 @@ import torch
 from huggingface_hub import snapshot_download
 from safetensors.torch import load_file
 
+from core.model import Config, Qwen3
+
 REPO = "Qwen/Qwen3-0.6B"
 # Pinned, so a change upstream can't move the reference output.
 REVISION = "c1899de289a04d12100db370d81485cdf75e47ca"
 FILES = ["config.json", "generation_config.json", "tokenizer.json", "*.safetensors"]
+
+
+def best_device() -> str:
+    return "mps" if torch.backends.mps.is_available() else "cpu"
 
 
 def model_dir(download: bool = False) -> Path:
@@ -44,3 +50,7 @@ def load_weights(
         # The file stores the output layer too, but it is a copy of the embedding table.
         weights.pop("lm_head.weight", None)
     return weights
+
+
+def load_model(path: Path, dtype: torch.dtype = torch.float32, device: str = "cpu") -> Qwen3:
+    return Qwen3(Config.from_dict(load_config(path)), load_weights(path, dtype, device))

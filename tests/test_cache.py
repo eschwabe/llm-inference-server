@@ -1,13 +1,9 @@
-import json
-from pathlib import Path
-
 import pytest
 import torch
 
 from core.cache import KVCache
 from core.generate import generate, generate_uncached
-
-PROMPTS = json.loads((Path(__file__).parent / "prompts.json").read_text())
+from tests.prompts import PROMPTS
 
 
 @pytest.mark.parametrize("length", [1, 2, 17])
@@ -18,7 +14,7 @@ def test_cache_gives_the_same_tokens(tiny_model, length):
 
 def test_a_prompt_can_arrive_in_pieces(tiny_model):
     tokens = torch.arange(30)[None]
-    cache = KVCache(tiny_model.config, 1, 30, torch.float32, "cpu")
+    cache = KVCache(tiny_model, 1, 30)
     pieces = [tiny_model(piece, cache) for piece in tokens.split([11, 1, 18], dim=1)]
     assert torch.allclose(torch.cat(pieces, dim=1), tiny_model(tokens), atol=1e-5)
     assert cache.length == 30
@@ -45,3 +41,10 @@ def test_256_tokens_match_with_real_weights(real_model):
     prompt = PROMPTS[-1]["tokens"]
     cached = list(generate(real_model, prompt, 256))
     assert cached == list(generate_uncached(real_model, prompt, 256))
+
+
+def test_a_full_cache_refuses_more(tiny_model):
+    cache = KVCache(tiny_model, 1, 5)
+    tiny_model(torch.arange(5)[None], cache)
+    with pytest.raises(ValueError, match="don't fit"):
+        tiny_model(torch.tensor([[1]]), cache)

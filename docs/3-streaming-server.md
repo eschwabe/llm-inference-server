@@ -52,6 +52,6 @@ Eight requests at once, each with 512 tokens in and 128 out:
 | One at a time | 3.37 s | 6.67 s | 136 |
 | vllm-metal | 0.42 s | 0.42 s | 846 |
 
-A request alone gets its first token in 0.07 s. The last of eight waited 100 times as long, all of it
-spent on other people's answers. The arithmetic agrees: seven requests of 0.066 s prefill and 127
+A request alone gets its first token in 0.07 s. The last of eight waited 100 times as long, nearly all
+of it spent on other people's answers. The arithmetic agrees: seven requests of 0.066 s prefill and 127
 steps of 6.9 ms, plus one more prefill, come to 6.7 s.

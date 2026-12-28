@@ -53,6 +53,7 @@ A bare decode step for 16 requests of 512 tokens takes 21.3 ms with pages and 16
 31% longer. The mixed workload suffers more, because its requests are longer and the copy is as wide
 as the longest one.
 
-**How the copy is written matters.** The first version used plain indexing, and the same step took
-53 ms. PyTorch's Apple GPU code for that looks up every 2-byte number separately. `index_select`
-copies whole runs, 8 bytes at a time, and brought it down to 21 ms.
+**How the copy is written matters.** The first version used plain indexing, and in an earlier
+one-run pass the same step took 53 ms. PyTorch's Apple GPU code for that looks up every 2-byte
+number separately. `index_select` copies whole runs, 8 bytes at a time, and brought it down to 21
+ms.

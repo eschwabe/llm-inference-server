@@ -18,12 +18,13 @@ token.
 ## The trade
 
 - **Active streams gain.** Their longest gap falls from one whole prefill to one chunk.
-- **The long prompt pays.** A decode step now sits between its chunks, so its first token comes later.
+- **The long prompt usually pays.** A decode step now sits between its chunks, so with small chunks its
+  first token comes later.
 - **Chunks have a floor.** Every step reads all the weights, however few tokens it takes. Very small
   chunks spend most of their time on that and cut total throughput.
 
-So the chunk size sets the balance between smooth streams and a fast first token. Neither end is
-right for everyone.
+So small chunks favour smooth streams, and larger ones a fast first token. No size is right for
+everyone.
 
 ## Check
 

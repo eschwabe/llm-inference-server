@@ -51,9 +51,11 @@ def main() -> None:
     plt.legend()
     save("2-cache-growth", {**vars(args), "seconds_per_token": curves})
     plt.savefig(RESULTS / "2-cache-growth.png", dpi=150)
-    for at in [n for n in (64, 256) if n < args.tokens] + [args.tokens]:
-        a, b = curves["no cache"][at - 1], curves["cache"][at - 1]
-        print(f"token {at}: {a * 1000:.1f} ms without, {b * 1000:.1f} ms with, {a / b:.1f}x")
+    for at in sorted({64, 256, 512} & set(lengths)):
+        a, b = curves["no cache"][at - args.prompt - 1], curves["cache"][at - args.prompt - 1]
+        print(
+            f"{at} tokens so far: {a * 1000:.1f} ms without, {b * 1000:.1f} ms with, {a / b:.1f}x"
+        )
 
 
 if __name__ == "__main__":

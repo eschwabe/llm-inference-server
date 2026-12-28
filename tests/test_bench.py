@@ -6,7 +6,7 @@ import time
 import pytest
 
 import bench.run
-from bench.run import EXPERIMENTS, Experiment, committed_predictions, finished, measure, prediction
+from bench.run import EXPERIMENTS, Experiment, committed_predictions, measure, prediction
 from bench.servers import ours, running, stop
 from bench.step_times import decode_time, prefill_time
 from bench.workloads import WORKLOADS, Job, Workload
@@ -29,20 +29,10 @@ def test_only_a_written_prediction_counts():
 
 def test_nothing_runs_without_a_prediction(monkeypatch):
     monkeypatch.setattr(bench.run, "committed_predictions", lambda: "## 1. A\n\n**Prediction:**\n")
-    monkeypatch.setitem(
-        EXPERIMENTS, "1", Experiment("1. ", "x", lambda runs: pytest.fail("it ran"))
-    )
+    monkeypatch.setitem(EXPERIMENTS, "1", Experiment("1. ", lambda runs: pytest.fail("it ran")))
     monkeypatch.setattr(sys, "argv", ["run", "1"])
     with pytest.raises(SystemExit, match="no committed prediction"):
         bench.run.main()
-
-
-def test_a_rough_result_does_not_block_a_thorough_one(monkeypatch, tmp_path):
-    monkeypatch.setattr(bench.run, "RESULTS", tmp_path)
-    assert not finished("x", 1)
-    (tmp_path / "x.json").write_text('{"runs": 1}')
-    assert finished("x", 1)
-    assert not finished("x", 5)
 
 
 def test_stopping_a_server_stops_its_children():

@@ -51,5 +51,6 @@ The `mixed` workload, with 64 requests arriving over 14 seconds:
 Throughput rose 1.53 times, and the first token came 3 times sooner. The streams pay for it: they
 now pause whenever someone else's prompt runs.
 
-The remaining idle slots are mostly the start and end of the run, when fewer than 16 requests are
-left. In the `interruption` workload, a 4,096-token prompt froze eight active streams for 0.81 s.
+The remaining idle slots are mostly at the start of the run, before 16 requests have arrived, and at
+the end, when fewer than 16 are left. In the `interruption` workload, a 4,096-token prompt froze
+eight active streams for 0.81 s.

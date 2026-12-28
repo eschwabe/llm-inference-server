@@ -24,8 +24,9 @@ every token with every other, but at 512 tokens that adds little.
 **Prediction:** As suggested above.
 
 **Result:** Wrong. Attention took the most, 37%, then feed-forward 28%, normalization 21% and the
-output layer 15%. Counting weights leaves out normalization, which has almost none. The shares come
-from timing each layer separately, which made the pass take 117 ms instead of 78.
+output layer 15%. Counting weights leaves out normalization, which has almost none, and underrates
+attention, which leads even without it. The shares come from timing each layer separately, which
+made the pass take 117 ms instead of 78.
 
 ## 2. KV cache
 
@@ -38,8 +39,9 @@ the cache it stays almost flat. Guess 5 to 15 times apart at 256 tokens.
 
 **Prediction:** As suggested above.
 
-**Result:** Right. 40.8 ms without the cache and 6.8 ms with it at 256 tokens, so 6.0 times apart.
-At 512 tokens it was 10.3 times. The cached time stayed flat, going from 6.7 to 6.9 ms.
+**Result:** Right, near the low end. At 256 tokens a step takes 34.5 ms without the cache and 6.8 ms
+with it, so 5.1 times apart. At 512 tokens it is 9.2 times. The cached time stayed flat, going from
+6.7 to 6.9 ms.
 
 ## 3. Streaming server
 
@@ -65,9 +67,9 @@ are idle.
 
 **Prediction:** As suggested above.
 
-**Result:** 57%, more than predicted. The guess assumed every group is full. The first group started
-with whoever had arrived, which left five groups for 64 requests instead of four. With four full
-groups, the same requests would leave 44% idle.
+**Result:** 57%, more than predicted. The guess assumed every group is full. The first groups
+started with whoever had arrived, the very first with one request, so 64 requests took six groups
+instead of four. With four full groups, the same requests would leave 44% idle.
 
 ## 5. Continuous batching
 

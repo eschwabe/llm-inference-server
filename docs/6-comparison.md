@@ -24,8 +24,9 @@ One comparison can't say why a server is slower. Three together can:
 1. **`single`, one request at a time.** There is nothing to schedule or batch, so a gap here is mostly
    the framework: MLX and its kernels against PyTorch's.
 2. **`uniform`, 16 equal requests at once.** Any gap beyond the first comes from batching.
-3. **`mixed` and `interruption`.** Any gap beyond the second comes from scheduling: who joins when,
-   and what happens to everyone else while a prompt runs.
+3. **`mixed` and `interruption`.** Any gap beyond the second comes from uneven requests: who joins
+   when, what happens to everyone else while a prompt runs, and how the cache handles different
+   lengths.
 
 `python -m bench.step_times` adds the inside view. It times bare model steps with no server around
 them. The difference between that and what a client sees is this server's own overhead.
@@ -35,7 +36,7 @@ can't decode faster than about 345 tokens a second on this Mac, whatever the sof
 
 ## Check
 
-The results below split the gap into its parts, with a measurement behind each.
+The results below split the gap into its parts, and say which are measured and which are inferred.
 
 ## Results
 
@@ -50,13 +51,14 @@ Median of five runs, against vllm-metal 0.36.0. Tokens per second:
 
 ### One request: each decode step is slower
 
-Reading the prompt takes the same time on both, 0.066 s for 512 tokens. The whole gap is in decode:
-7.2 ms a token here, 4.9 ms there.
+Reading the prompt takes about the same time on both, 0.067 s here and 0.065 s there for 512 tokens.
+Nearly the whole gap is in decode: 7.2 ms a token here, 4.9 ms there.
 
-This server's own overhead is small. A bare model step takes 7.0 ms with no server around it, so HTTP,
-threads and scheduling add about 0.1 ms. The other 2.3 ms are inside the model step, in PyTorch's
-kernels and in how it hands them to the GPU. Reading the weights needs only 2.9 ms, so both servers
-spend time on something other than memory. These benchmarks don't show which operations it is.
+This server's own overhead is small. A bare model step takes 7.0 ms with no server around it, so
+HTTP, threads and scheduling add about 0.1 ms. The other 2.2 ms are inside the model step, so they
+probably come from PyTorch's kernels and how it hands them to the GPU. Reading the weights needs
+only 2.9 ms, so both servers spend time on something else too. These benchmarks don't show which
+operations it is.
 
 ### 16 equal requests: batching doesn't widen the gap
 
@@ -65,7 +67,8 @@ the GPU more work per step, so the fixed cost of a step matters less. A decode s
 and 13.0 ms there.
 
 This server took 0.9 s longer in total. About 0.65 s of that is decode. The other 0.25 s is prefill:
-it reads prompts one by one, and vllm-metal reads several in one step.
+it reads prompts one by one, while vllm-metal seems to read several in one step, since its first
+tokens arrive close together.
 
 On both servers, going from 8 to 16 requests about doubles the time of a step, though going from 1 to
 8 adds only about 30%. So 16 at once gives this server only 10% more tokens a second than 8. The cause
@@ -78,11 +81,13 @@ rectangle, so every row becomes as wide as the longest one. With nine rows of ab
 step reads 4.4 GB of cache, though the requests hold only about 0.7 GB between them. At 410 GB/s the
 extra takes about 9 ms.
 
-That matches what was measured. A bare step for eight requests of 512 tokens takes 9.0 ms, and the
-median gap here is 19.9 ms. vllm-metal reads only the pages in use, and its median gap is 7.6 ms.
+That is close to what was measured. A bare step for eight requests of 512 tokens takes 9.0 ms, so
+about 18 ms is expected, and the median gap here is 19.9 ms. vllm-metal is designed to read only the
+pages in use, and its median gap is 7.6 ms.
 
-The same thing happens in `mixed`, more mildly, because lengths differ less. There, 13% of the rows
-computed also belonged to nobody. Reading one prompt at a time adds to it as well.
+The same thing should happen in `mixed`, more mildly, because lengths differ less, but its share
+wasn't measured. There, 13% of the rows computed also belonged to nobody, and reading one prompt at
+a time adds to the gap as well.
 
 ### Memory
 

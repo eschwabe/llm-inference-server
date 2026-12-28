@@ -21,7 +21,7 @@ from bench.workloads import WORKLOADS, Job, build
 class Timing:
     prompt_tokens: int
     output_tokens: int
-    sent: float
+    sent: float = 0.0
     arrivals: list[float] = field(default_factory=list)  # one per token
 
     @property
@@ -43,7 +43,7 @@ async def lines(response: httpx.Response) -> AsyncIterator[str]:
             yield line.decode().rstrip("\r")
 
 
-async def send(client: httpx.AsyncClient, model: str, job: Job) -> Timing:
+async def send(client: httpx.AsyncClient, model: str, job: Job, timing: Timing) -> None:
     body = {
         "model": model,
         "prompt": job.prompt,
@@ -54,7 +54,7 @@ async def send(client: httpx.AsyncClient, model: str, job: Job) -> Timing:
         # One chunk can carry several tokens, so count IDs rather than chunks.
         "return_token_ids": True,
     }
-    timing = Timing(len(job.prompt), job.output, time.perf_counter())
+    timing.sent = time.perf_counter()
     async with client.stream("POST", "/v1/completions", json=body) as response:
         if response.status_code != 200:
             raise RuntimeError(f"HTTP {response.status_code}: {(await response.aread()).decode()}")
@@ -69,22 +69,24 @@ async def send(client: httpx.AsyncClient, model: str, job: Job) -> Timing:
                 timing.arrivals += [arrived] * len(choice.get("token_ids") or [])
     if len(timing.arrivals) != job.output:
         raise RuntimeError(f"asked for {job.output} tokens, got {len(timing.arrivals)}")
-    return timing
 
 
 async def run(url: str, jobs: list[Job]) -> list[Timing]:
+    timings = [Timing(len(job.prompt), job.output) for job in jobs]
     limits = httpx.Limits(max_connections=None)
     async with httpx.AsyncClient(base_url=url, timeout=None, limits=limits) as client:
         model = (await client.get("/v1/models")).json()["data"][0]["id"]
         start = time.perf_counter()
-        tasks: list[asyncio.Task] = []
-        for job in jobs:
-            if job.at is not None:
-                await asyncio.sleep(max(0, start + job.at - time.perf_counter()))
-            elif tasks:
-                await tasks[-1]
-            tasks.append(asyncio.create_task(send(client, model, job)))
-        return await asyncio.gather(*tasks)
+        # A failed request cancels the rest, instead of leaving a later one waiting on it forever.
+        async with asyncio.TaskGroup() as group:
+            for i, job in enumerate(jobs):
+                if job.after is None:
+                    await asyncio.sleep(max(0, start + job.at - time.perf_counter()))
+                else:
+                    while any(len(t.arrivals) < job.after for t in timings[:i]):
+                        await asyncio.sleep(0.001)
+                group.create_task(send(client, model, job, timings[i]))
+    return timings
 
 
 def summarize(timings: list[Timing]) -> dict:
@@ -95,6 +97,7 @@ def summarize(timings: list[Timing]) -> dict:
         "first_token_p50": float(np.percentile(first, 50)),
         "first_token_p99": float(np.percentile(first, 99)),
         "first_token_max": max(first),
+        "first_token_last_sent": first[-1],
         "gap_p50": float(np.percentile(gaps, 50)),
         "gap_p99": float(np.percentile(gaps, 99)),
         "gap_max": max(gaps),

@@ -100,6 +100,13 @@ def test_end_token_stops_unless_ignored(tiny_model):
     assert ignored["token_ids"] == expected
 
 
+def test_stats_count_and_reset(server):
+    server.complete(prompt=[1], max_tokens=5)
+    assert server.client.get("/stats").json()["useful"] == 4
+    server.client.post("/stats/reset")
+    assert not any(server.client.get("/stats").json().values())
+
+
 def test_a_seed_repeats_a_random_answer(server):
     ask = {"prompt": [1], "max_tokens": 20, "temperature": 1.0, "return_token_ids": True}
     answers = [server.complete(**ask, seed=s).json()["choices"][0]["token_ids"] for s in (1, 1, 2)]
@@ -154,6 +161,12 @@ def test_extreme_sampling_does_not_stop_the_server(server, odd):
     assert server.client.get("/health").status_code == 200
 
 
+def test_load_generator_reports_a_refused_request(server):
+    jobs = [Job([1], 5), Job([1], 5000), Job([1], 5, after=5)]
+    with pytest.raises(ExceptionGroup, match="unhandled"):
+        asyncio.run(run(server.url, jobs))
+
+
 def test_load_generator_survives_unusual_line_breaks():
     class Odd(httpx.AsyncByteStream):
         async def __aiter__(self):
@@ -178,10 +191,10 @@ def test_a_crash_fails_requests_instead_of_hanging(tiny_model):
 
 
 def test_load_generator_times_every_token(server):
-    jobs = [Job([1, 2], 20, 0.0), Job([3], 10, 0.0), Job([4], 5, None)]
+    jobs = [Job([1, 2], 20), Job([3], 10), Job([4], 5, after=10)]
     timings = asyncio.run(run(server.url, jobs))
     assert [len(t.arrivals) for t in timings] == [20, 10, 5]
-    assert timings[2].sent > timings[1].arrivals[-1]
+    assert timings[2].sent > max(timings[0].arrivals[9], timings[1].arrivals[9])
     assert summarize(timings)["tokens_per_second"] > 0
 
 
@@ -189,4 +202,4 @@ def test_load_generator_times_every_token(server):
 def test_workloads_repeat_exactly(name):
     assert build(name) == build(name)
     assert build(name) != build(name, seed=1)
-    assert all(len(job.prompt) + job.output <= 4608 for job in build(name))
+    assert all(len(job.prompt) + job.output <= WORKLOADS[name].max_length for job in build(name))

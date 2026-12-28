@@ -28,6 +28,24 @@ uv run pytest
 
 Predictions are written in [PREDICTIONS.md](PREDICTIONS.md) before anything is measured.
 
+## Benchmarks
+
+On the Mac, install [vllm-metal](https://github.com/vllm-project/vllm-metal) once. It goes in
+`~/.venv-vllm-metal`; set `VLLM_BIN` if yours is elsewhere.
+
+```
+curl -fsSL https://raw.githubusercontent.com/vllm-project/vllm-metal/main/install.sh | bash -s -- --stable
+```
+
+Then plug the Mac in, close other heavy apps, and run every milestone that has a prediction:
+
+```
+uv run python -m bench.run all
+```
+
+Each number is the median of five runs, and every run gets a fresh server. Add `--runs 1` for a quick
+rough pass. Results go in `results/`. If it stops partway, run it again: it skips what is done.
+
 ## Benchmark machine
 
 MacBook Pro (Mac16,5): M4 Max with a 32-core GPU, 36 GB of memory, macOS 27.3.1. Apple lists 410 GB/s

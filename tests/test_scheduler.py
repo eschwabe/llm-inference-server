@@ -1,4 +1,5 @@
 import random
+from functools import partial
 
 import pytest
 import torch
@@ -9,7 +10,8 @@ from core.request import Request
 from core.scheduler import ContinuousScheduler, SerialScheduler, StaticScheduler
 from tests.prompts import PROMPTS
 
-BATCHED = [StaticScheduler, ContinuousScheduler]
+CONTINUOUS = [ContinuousScheduler, partial(ContinuousScheduler, chunk=7)]
+BATCHED = [StaticScheduler, *CONTINUOUS]
 
 
 def run(scheduler, limit=100_000) -> None:
@@ -126,7 +128,36 @@ def test_new_arrivals_cannot_starve_a_running_request(tiny_model):
     assert first.finished
 
 
-@pytest.mark.parametrize("policy", [ContinuousScheduler])
+def test_chunks_let_others_decode_during_a_long_prompt(tiny_model):
+    def tokens_during_long_prompt(chunk):
+        scheduler = ContinuousScheduler(tiny_model, 200, 4, chunk)
+        short, long = Request([1], 100), Request([2] * 90, 3)
+        scheduler.submit(short)
+        scheduler.step()
+        scheduler.submit(long)
+        before = len(short.output)
+        while not long.output:
+            scheduler.step()
+        return len(short.output) - before
+
+    assert tokens_during_long_prompt(None) <= 1
+    assert tokens_during_long_prompt(10) >= 8
+
+
+def test_cancelling_a_half_read_prompt_frees_its_slot(tiny_model):
+    scheduler = ContinuousScheduler(tiny_model, 200, 1, chunk=10)
+    first, second = Request([1] * 90, 5), Request([2] * 30, 5)
+    scheduler.submit(first)
+    scheduler.submit(second)
+    for _ in range(3):
+        scheduler.step()
+    first.cancel()
+    run(scheduler)
+    assert first.output == []
+    assert second.output == list(generate(tiny_model, second.prompt, 5))
+
+
+@pytest.mark.parametrize("policy", CONTINUOUS)
 def test_a_thousand_random_requests_leak_nothing(tiny_model, policy):
     rng = random.Random(0)
     scheduler = policy(tiny_model, 100, 8)

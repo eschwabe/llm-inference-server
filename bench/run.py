@@ -1,6 +1,7 @@
-"""Run the benchmarks whose predictions are written, one milestone or all of them.
+"""Run the benchmarks whose predictions are written, one milestone, stretch goal or all of them.
 
     python -m bench.run 5          one milestone
+    python -m bench.run chunked    one stretch goal
     python -m bench.run all        every milestone with a prediction and no result as thorough yet
     python -m bench.run all --runs 1    a quicker, rougher pass
 
@@ -126,6 +127,7 @@ def print_table(rows: list[dict]) -> None:
     columns = {
         "first p50": ("first_token_p50", 1, "s"),
         "first p99": ("first_token_p99", 1, "s"),
+        "last sent": ("first_token_last_sent", 1, "s"),  # interruption's long prompt
         "gap p50": ("gap_p50", 1000, "ms"),
         "gap p99": ("gap_p99", 1000, "ms"),
         "gap max": ("gap_max", 1000, "ms"),
@@ -205,6 +207,19 @@ EXPERIMENTS = {
             )
         ),
         first=script("bench.step_times"),
+    ),
+    "chunked": served(
+        "Stretch: chunked prefill",
+        "7-chunked-prefill",
+        *(
+            (name, policy("continuous", *options), workload)
+            for workload in ("interruption", "mixed")
+            for name, options in (
+                ("whole prompts", ()),
+                ("chunks of 256", ("--chunk", "256")),
+                ("chunks of 1024", ("--chunk", "1024")),
+            )
+        ),
     ),
 }
 

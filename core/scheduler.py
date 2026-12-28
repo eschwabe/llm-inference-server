@@ -9,7 +9,7 @@ from collections import Counter, deque
 import torch
 
 from core.batch import PaddedCache, pad
-from core.cache import KVCache
+from core.cache import KVCache, SlotCache
 from core.model import Qwen3
 from core.request import Request, State
 from core.sampler import choose
@@ -133,3 +133,61 @@ class StaticScheduler(Scheduler):
             if not request.finished:
                 request.receive(token)
         return True
+
+
+class ContinuousScheduler(Scheduler):
+    """Requests take a free slot as soon as there is one, and give it back as soon as they finish.
+
+    A waiting request goes first: its whole prompt runs in one step, while everyone else pauses.
+    """
+
+    def __init__(self, model: Qwen3, max_length: int, batch: int):
+        super().__init__(model, max_length, batch)
+        self.cache = SlotCache(model, batch, max_length)
+        self.slots: dict[int, Request] = {}
+
+    def running(self) -> list[Request]:
+        return list(self.slots.values())
+
+    def step(self) -> bool:
+        self.retire()
+        if self.waiting and self.cache.free:
+            self.prefill(self.waiting.popleft())
+        elif self.slots:
+            self.decode()
+        else:
+            return False
+        return True
+
+    def retire(self) -> None:
+        self.drop_cancelled()
+        for slot, request in list(self.slots.items()):
+            if request.cancelled:
+                request.finish("cancelled")
+            if request.finished:
+                del self.slots[slot]
+                self.cache.release(slot)
+
+    def prefill(self, request: Request) -> None:
+        slot = self.cache.take()
+        self.slots[slot] = request
+        request.state = State.PREFILLING
+        tokens = torch.tensor([request.prompt], device=self.model.device)
+        logits = self.model(tokens, self.cache.prefill(slot), last_only=True)
+        request.receive(choose(logits[:, -1], [request])[0])
+
+    def decode(self) -> None:
+        slots = sorted(self.slots)
+        view = self.cache.decode(slots)
+        self.stats.update(steps=1, rows=view.last, useful=len(slots))
+        # Free slots below the last one in use are computed as well, and ignored.
+        newest = [0] * view.last
+        for slot in slots:
+            newest[slot] = self.slots[slot].output[-1]
+        tokens = torch.tensor(newest, device=self.model.device)[:, None]
+        logits = self.model(tokens, view, last_only=True)[:, -1]
+        if len(slots) < view.last:
+            logits = logits[torch.tensor(slots, device=logits.device)]
+        requests = [self.slots[slot] for slot in slots]
+        for request, token in zip(requests, choose(logits, requests), strict=True):
+            request.receive(token)

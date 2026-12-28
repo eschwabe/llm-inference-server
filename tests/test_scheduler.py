@@ -8,10 +8,10 @@ import torch
 from core.batch import PaddedCache, pad
 from core.generate import generate
 from core.request import Request
-from core.scheduler import SerialScheduler, StaticScheduler
+from core.scheduler import ContinuousScheduler, SerialScheduler, StaticScheduler
 
 PROMPTS = json.loads((Path(__file__).parent / "prompts.json").read_text())
-BATCHED = [StaticScheduler]
+BATCHED = [StaticScheduler, ContinuousScheduler]
 
 
 def run(scheduler, limit=100_000) -> None:
@@ -85,6 +85,45 @@ def test_static_batching_wastes_finished_rows(tiny_model):
     run(scheduler)
     # Prefill gives the first token, then the longest request needs 8 more steps of 4 rows.
     assert scheduler.stats == {"steps": 8, "rows": 32, "useful": 0 + 4 + 4 + 8}
+
+
+def test_a_new_request_joins_a_running_batch(tiny_model):
+    scheduler = ContinuousScheduler(tiny_model, 100, 4)
+    first, second = Request([1], 30), Request([2], 5)
+    scheduler.submit(first)
+    for _ in range(10):
+        scheduler.step()
+    scheduler.submit(second)
+    run(scheduler)
+    # The late one arrived after 10 tokens and was done before the early one.
+    assert scheduler.stats == {"steps": 29, "rows": 25 + 2 * 4, "useful": 29 + 4}
+
+
+@pytest.mark.parametrize("policy", [ContinuousScheduler])
+def test_a_thousand_random_requests_leak_nothing(tiny_model, policy):
+    rng = random.Random(0)
+    scheduler = policy(tiny_model, 100, 8)
+    arriving = random_requests(1000, seed=2)
+    everyone = list(arriving)
+    while arriving or scheduler.running() or scheduler.waiting:
+        for _ in range(min(len(arriving), rng.choice([0, 0, 0, 1, 1, 2, 5]))):
+            scheduler.submit(arriving.pop())
+        current = [*scheduler.running(), *scheduler.waiting]
+        if current and rng.random() < 0.03:
+            rng.choice(current).cancel()
+        scheduler.step()
+        assert len(scheduler.running()) <= 8
+        assert sorted([*scheduler.cache.free, *scheduler.slots]) == list(range(8))
+    assert sorted(scheduler.cache.free) == list(range(8))
+    assert scheduler.cache.lengths == [0] * 8
+
+    reasons = [request.finish_reason for request in everyone]
+    assert reasons.count("cancelled") > 50
+    assert reasons.count("length") + reasons.count("cancelled") == 1000
+    # Slots were reused about 125 times each, so also check that nothing leaked between owners.
+    for request in everyone[::10]:
+        alone = list(generate(tiny_model, request.prompt, request.max_tokens))
+        assert request.output == alone[: len(request.output)]
 
 
 @pytest.mark.weights

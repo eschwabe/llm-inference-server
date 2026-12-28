@@ -70,6 +70,7 @@ def test_a_server_that_cannot_start_says_why(tmp_path):
 
 def test_step_times_cover_every_row(tiny_model):
     assert decode_time(tiny_model, 3, "cpu", length=20, steps=4) > 0
+    assert decode_time(tiny_model, 3, "cpu", length=60, steps=8, paged=True) > 0
     assert min(prefill_time(tiny_model, 20, "cpu", runs=1)) > 0
 
 

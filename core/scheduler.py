@@ -9,7 +9,7 @@ from collections import Counter, deque
 import torch
 
 from core.batch import PaddedCache, pad
-from core.cache import KVCache, SlotCache
+from core.cache import KVCache, PagedCache, SlotCache
 from core.model import Qwen3
 from core.request import Request
 from core.sampler import choose
@@ -25,7 +25,8 @@ class Scheduler:
         self.max_length = max_length
         self.batch = batch
         # Decode work so far: `steps` run, `slots` those steps had room for, `rows` computed, and
-        # `useful` rows that gave a token somebody was waiting for.
+        # `useful` rows that gave a token somebody was waiting for. A name that starts with "peak_"
+        # is a highest value so far, not a count.
         self.stats = Counter(steps=0, slots=0, rows=0, useful=0)
         self.waiting: deque[Request] = deque()
 
@@ -150,34 +151,46 @@ class StaticScheduler(Scheduler):
 
 
 class ContinuousScheduler(Scheduler):
-    """Requests take a free slot as soon as there is one, and give it back as soon as they finish.
+    """Requests take room in the cache as soon as there is some, and give it back when they finish.
 
     Prompt steps and decode steps take turns, so a stream of new arrivals slows the active requests
     but can't stop them. A prompt runs whole, unless `chunk` limits how many of its tokens one step
     may take. Short chunks mean short pauses for everyone else, and a longer wait for that prompt.
     """
 
-    def __init__(self, model: Qwen3, max_length: int, batch: int, chunk: int | None = None):
+    def __init__(
+        self,
+        model: Qwen3,
+        max_length: int,
+        batch: int,
+        chunk: int | None = None,
+        cache: SlotCache | PagedCache | None = None,
+    ):
         super().__init__(model, max_length, batch)
         if chunk is not None and chunk < 1:
             raise ValueError("a chunk needs at least one token")
         self.chunk = chunk
-        self.cache = SlotCache(model, batch, max_length)
-        self.slots: dict[int, Request] = {}
-        self.filling: int | None = None  # the slot whose prompt is partly in the cache
+        self.cache = cache or SlotCache(model, batch, max_length)
+        if max_length > self.cache.capacity:
+            raise ValueError(f"the cache holds {self.cache.capacity} tokens, not {max_length}")
+        self.stats.update(peak_active=0)
+        self.active: dict[int, Request] = {}  # by the name the cache gave its place
+        self.filling: int | None = None  # the place whose prompt is partly in the cache
         self.prompt_turn = True
 
     def running(self) -> list[Request]:
-        return [r for r in self.slots.values() if not r.finished]
+        return [r for r in self.active.values() if not r.finished]
 
     def step(self) -> bool:
         self.drop_cancelled()
         self.free_finished()
-        if self.filling is None and self.waiting and self.cache.free:
-            self.filling = self.cache.take()
-            self.slots[self.filling] = self.waiting.popleft()
+        if self.filling is None and self.waiting and len(self.active) < self.batch:
+            self.filling = self.cache.take(self.waiting[0])
+            if self.filling is not None:
+                self.active[self.filling] = self.waiting.popleft()
+                self.stats["peak_active"] = max(self.stats["peak_active"], len(self.active))
 
-        decoding = [slot for slot in self.slots if slot != self.filling]
+        decoding = [place for place in self.active if place != self.filling]
         if self.filling is not None and (self.prompt_turn or not decoding):
             self.prefill(self.filling)
             self.prompt_turn = False
@@ -189,28 +202,28 @@ class ContinuousScheduler(Scheduler):
         return True
 
     def free_finished(self) -> None:
-        for slot in [slot for slot, request in self.slots.items() if request.finished]:
-            del self.slots[slot]
-            self.cache.release(slot)
-            if slot == self.filling:
+        for place in [place for place, request in self.active.items() if request.finished]:
+            del self.active[place]
+            self.cache.release(place)
+            if place == self.filling:
                 self.filling = None
 
-    def prefill(self, slot: int) -> None:
+    def prefill(self, place: int) -> None:
         """Run the next part of a prompt. The last part gives the first token."""
-        request = self.slots[slot]
-        done = self.cache.lengths[slot]
+        request = self.active[place]
+        done = self.cache.lengths[place]
         end = min(done + (self.chunk or len(request.prompt)), len(request.prompt))
         tokens = torch.tensor([request.prompt[done:end]], device=self.model.device)
-        logits = self.model(tokens, self.cache.one(slot), last_only=True)
+        logits = self.model(tokens, self.cache.one(place), last_only=True)
         if end == len(request.prompt):
             self.filling = None
             request.receive(choose(logits[:, -1], [request])[0])
 
-    def decode(self, slots: list[int]) -> None:
-        view = self.cache.many(slots)
-        # Other slots below the last one are computed as well, and ignored.
-        rows = [self.slots[slot] if slot in slots else None for slot in range(view.last)]
-        self.count_decode(len(rows), len(slots))
+    def decode(self, places: list[int]) -> None:
+        view = self.cache.many(places)
+        # A view may need rows for places that aren't decoding. Their results are ignored.
+        rows = [self.active[place] if place in places else None for place in view.rows]
+        self.count_decode(len(rows), len(places))
         newest = [[r.output[-1] if r else 0] for r in rows]
         logits = self.model(torch.tensor(newest, device=self.model.device), view, last_only=True)
         for request, token in zip(rows, choose(logits[:, -1], rows), strict=True):

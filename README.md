@@ -26,6 +26,7 @@ uv run pytest
 | 5 | Continuous batching | 1,000 random arrivals, finishes and cancellations leak no slots |
 | 6 | Comparison and write-up | The speed gap to vllm-metal is explained with evidence |
 | Stretch | Chunked prefill | A long prompt no longer freezes the active streams |
+| Stretch | Paged KV cache | More requests fit in the same memory |
 
 Predictions are written in [PREDICTIONS.md](PREDICTIONS.md) before anything is measured.
 

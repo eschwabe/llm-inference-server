@@ -1,0 +1,39 @@
+[project]
+name = "llm-inference-server"
+version = "0.1.0"
+description = "A small LLM inference server, built to show why latency, throughput and memory trade off"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "fastapi==0.169.1",
+    "httpx==0.29.0",
+    "huggingface-hub==2.8.0",
+    "matplotlib==3.11.2",
+    "numpy==2.5.5",
+    "safetensors==0.8.0",
+    "tokenizers==0.23.3",
+    "torch==2.16.0",
+    "uvicorn==0.58.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "ruff==0.17.8",
+    "transformers==5.27.1",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+markers = ["weights: needs the real Qwen3-0.6B weights (scripts/download_model.py)"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "RUF"]

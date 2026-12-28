@@ -152,47 +152,65 @@ class StaticScheduler(Scheduler):
 class ContinuousScheduler(Scheduler):
     """Requests take a free slot as soon as there is one, and give it back as soon as they finish.
 
-    A prompt runs in one step, while everyone else pauses. Prompts and decode steps take turns, so
-    a stream of new arrivals slows the active requests but can't stop them.
+    Prompt steps and decode steps take turns, so a stream of new arrivals slows the active requests
+    but can't stop them. A prompt runs whole, unless `chunk` limits how many of its tokens one step
+    may take. Short chunks mean short pauses for everyone else, and a longer wait for that prompt.
     """
 
-    def __init__(self, model: Qwen3, max_length: int, batch: int):
+    def __init__(self, model: Qwen3, max_length: int, batch: int, chunk: int | None = None):
         super().__init__(model, max_length, batch)
+        if chunk is not None and chunk < 1:
+            raise ValueError("a chunk needs at least one token")
+        self.chunk = chunk
         self.cache = SlotCache(model, batch, max_length)
         self.slots: dict[int, Request] = {}
-        self.just_prefilled = False
+        self.filling: int | None = None  # the slot whose prompt is partly in the cache
+        self.prompt_turn = True
 
     def running(self) -> list[Request]:
         return [r for r in self.slots.values() if not r.finished]
 
     def step(self) -> bool:
         self.drop_cancelled()
-        for slot in [slot for slot, request in self.slots.items() if request.finished]:
-            del self.slots[slot]
-            self.cache.release(slot)
+        self.free_finished()
+        if self.filling is None and self.waiting and self.cache.free:
+            self.filling = self.cache.take()
+            self.slots[self.filling] = self.waiting.popleft()
 
-        turn = not (self.just_prefilled and self.slots)
-        self.just_prefilled = bool(self.waiting and self.cache.free and turn)
-        if self.just_prefilled:
-            self.prefill(self.waiting.popleft())
-        elif self.slots:
-            self.decode()
+        decoding = [slot for slot in self.slots if slot != self.filling]
+        if self.filling is not None and (self.prompt_turn or not decoding):
+            self.prefill(self.filling)
+            self.prompt_turn = False
+        elif decoding:
+            self.decode(decoding)
+            self.prompt_turn = True
         else:
             return False
         return True
 
-    def prefill(self, request: Request) -> None:
-        slot = self.cache.take()
-        self.slots[slot] = request
-        tokens = torch.tensor([request.prompt], device=self.model.device)
-        logits = self.model(tokens, self.cache.one(slot), last_only=True)
-        request.receive(choose(logits[:, -1], [request])[0])
+    def free_finished(self) -> None:
+        for slot in [slot for slot, request in self.slots.items() if request.finished]:
+            del self.slots[slot]
+            self.cache.release(slot)
+            if slot == self.filling:
+                self.filling = None
 
-    def decode(self) -> None:
-        view = self.cache.many(list(self.slots))
-        # Free slots below the last one in use are computed as well, and ignored.
-        rows = [self.slots.get(slot) for slot in range(view.last)]
-        self.count_decode(len(rows), len(self.slots))
+    def prefill(self, slot: int) -> None:
+        """Run the next part of a prompt. The last part gives the first token."""
+        request = self.slots[slot]
+        done = self.cache.lengths[slot]
+        end = min(done + (self.chunk or len(request.prompt)), len(request.prompt))
+        tokens = torch.tensor([request.prompt[done:end]], device=self.model.device)
+        logits = self.model(tokens, self.cache.one(slot), last_only=True)
+        if end == len(request.prompt):
+            self.filling = None
+            request.receive(choose(logits[:, -1], [request])[0])
+
+    def decode(self, slots: list[int]) -> None:
+        view = self.cache.many(slots)
+        # Other slots below the last one are computed as well, and ignored.
+        rows = [self.slots[slot] if slot in slots else None for slot in range(view.last)]
+        self.count_decode(len(rows), len(slots))
         newest = [[r.output[-1] if r else 0] for r in rows]
         logits = self.model(torch.tensor(newest, device=self.model.device), view, last_only=True)
         for request, token in zip(rows, choose(logits[:, -1], rows), strict=True):

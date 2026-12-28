@@ -1,7 +1,7 @@
 # 2. KV cache
 
 Without a cache, each new token runs the whole text through the model again. With one, the model
-runs only the new token. `core/cache.py` is about 40 lines.
+runs only the new token. `core/cache.py` is about 60 lines.
 
 ## How it works
 
@@ -17,7 +17,9 @@ Generation then has two phases, and they behave very differently:
   memory bandwidth is the limit.
 
 The cache is reserved at full size before the first token. Growing it instead would copy everything
-at each step.
+at each step. Reads are rounded up to 64 tokens, and a mask hides the part that isn't filled yet. On
+Apple GPUs PyTorch prepares each new tensor shape separately, and an exact read would have a new
+shape at every step.
 
 ## What it costs
 

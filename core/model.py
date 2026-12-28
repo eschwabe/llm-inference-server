@@ -4,6 +4,7 @@ Shapes use these letters: B batch, T tokens, H heads, D values per head.
 """
 
 from dataclasses import dataclass, fields
+from functools import partial
 
 import torch
 import torch.nn.functional as F
@@ -55,6 +56,13 @@ def rotate(x: Tensor, cos: Tensor, sin: Tensor) -> Tensor:
     return x * cos + torch.cat([-second, first], dim=-1) * sin
 
 
+def causal_mask(new: int, total: int, device) -> Tensor | None:
+    """Which of `total` tokens each of the `new` last ones may see: itself and all before it."""
+    if new == 1:
+        return None  # a single new token may see everything
+    return torch.ones(new, total, dtype=torch.bool, device=device).tril(total - new)
+
+
 class Qwen3:
     """The model as a function of token IDs. It holds weights and no other state."""
 
@@ -83,23 +91,35 @@ class Qwen3:
         return self.embedding.dtype
 
     @torch.inference_mode()
-    def __call__(self, tokens: Tensor) -> Tensor:
-        """Token IDs [B, T] in, a score for every possible next token [B, T, vocab] out."""
+    def __call__(self, tokens: Tensor, cache=None, last_only: bool = False) -> Tensor:
+        """Token IDs [B, T] in, a score for every possible next token [B, T, vocab] out.
+
+        With a cache, `tokens` holds only the tokens it hasn't seen. `last_only` scores just the
+        last position, which is all that generation needs.
+        """
         c = self.config
-        positions = torch.arange(tokens.shape[1], device=tokens.device)[None]
+        start = cache.length if cache else 0
+        positions = torch.arange(start, start + tokens.shape[1], device=tokens.device)[None]
         cos, sin = rope_table(positions, c.head_dim, c.rope_theta)
         rope = cos.to(self.dtype), sin.to(self.dtype)
 
         x = F.embedding(tokens, self.embedding)
-        for layer in self.layers:
-            x = x + self.attention(layer, self.norm(x, layer["input_layernorm"]), rope)
+        for i, layer in enumerate(self.layers):
+            store = partial(cache.store, i) if cache else None
+            x = x + self.attention(layer, self.norm(x, layer["input_layernorm"]), rope, store)
             x = x + self.feed_forward(layer, self.norm(x, layer["post_attention_layernorm"]))
+        if cache:
+            cache.advance(tokens.shape[1])
+        if last_only:
+            x = x[:, -1:]
         return self.logits(self.norm(x, self.final_norm))
 
     def norm(self, x: Tensor, weight: Tensor) -> Tensor:
         return rms_norm(x, weight, self.config.rms_norm_eps)
 
-    def attention(self, layer: dict[str, Tensor], x: Tensor, rope: tuple[Tensor, Tensor]) -> Tensor:
+    def attention(
+        self, layer: dict[str, Tensor], x: Tensor, rope: tuple[Tensor, Tensor], store=None
+    ) -> Tensor:
         """Let each token gather information from itself and the tokens before it."""
         c = self.config
         B, T, _ = x.shape
@@ -111,6 +131,8 @@ class Qwen3:
         k = self.norm(heads("k_proj"), layer["self_attn.k_norm"]).transpose(1, 2)
         v = heads("v_proj").transpose(1, 2)
         q, k = rotate(q, *rope), rotate(k, *rope)
+        if store:
+            k, v = store(k, v)  # now includes every earlier token
 
         # Grouped-query attention: several query heads share one key and value head, which makes
         # the cache smaller. Repeat the shared heads so each query head has a partner.
@@ -118,7 +140,9 @@ class Qwen3:
         k = k.repeat_interleave(share, dim=1)
         v = v.repeat_interleave(share, dim=1)
 
-        out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+        out = F.scaled_dot_product_attention(
+            q, k, v, attn_mask=causal_mask(T, k.shape[2], x.device)
+        )
         return F.linear(out.transpose(1, 2).reshape(B, T, -1), layer["self_attn.o_proj"])
 
     def feed_forward(self, layer: dict[str, Tensor], x: Tensor) -> Tensor:

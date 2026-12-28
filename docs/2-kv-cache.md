@@ -1,0 +1,36 @@
+# 2. KV cache
+
+Without a cache, each new token runs the whole text through the model again. With one, the model
+runs only the new token. `core/cache.py` is about 40 lines.
+
+## How it works
+
+In attention, a new token's query is compared with the keys of every earlier token, and mixes in
+their values. An earlier token's key and value never change, because a token can't see what comes
+after it. So they can be computed once and kept.
+
+Generation then has two phases, and they behave very differently:
+
+- **Prefill** runs the whole prompt in one pass and fills the cache. It does a lot of arithmetic for
+  each byte of weights it reads, so compute is the limit.
+- **Decode** runs one token at a time. It reads all the weights to do one token's arithmetic, so
+  memory bandwidth is the limit.
+
+The cache is reserved at full size before the first token. Growing it instead would copy everything
+at each step.
+
+## What it costs
+
+Each token keeps 2 (key and value) × 28 layers × 8 heads × 128 values × 2 bytes, or 112 KiB. A
+1,000-token request takes about 112 MB, and 16 of them take 1.8 GB, more than the model itself. This
+is where the memory side of the trade-off comes from: the cache buys time with memory, and that
+memory limits how many requests can run at once.
+
+## Check
+
+Cached and uncached generation give the same 256 tokens on the real model, on CPU in float32. The
+tests are in `tests/test_cache.py`.
+
+## Results
+
+Not measured yet. `python -m bench.cache_growth` plots both curves once the prediction is committed.

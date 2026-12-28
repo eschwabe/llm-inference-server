@@ -30,7 +30,11 @@ package = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-markers = ["weights: needs the real Qwen3-0.6B weights (scripts/download_model.py)"]
+addopts = "-m 'not slow'"  # an -m on the command line replaces this
+markers = [
+    "weights: needs the real Qwen3-0.6B weights (scripts/download_model.py)",
+    "slow: takes minutes; CI runs it",
+]
 
 [tool.ruff]
 line-length = 100

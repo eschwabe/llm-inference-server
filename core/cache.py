@@ -261,10 +261,13 @@ class PagedView:
         count = pages_for(max(starts) + tokens)
         # Shorter rows are filled up with page 0, which their mask hides.
         table = [(cache.pages[owner][:count] + [0] * count)[:count] for owner in self.rows]
-        self.table = torch.tensor(table, device=device)
+        table = torch.tensor(table, device=device)
         places = torch.tensor(starts, device=device)[:, None] + torch.arange(tokens, device=device)
-        self.heads = torch.arange(cache.keys.shape[2], device=device)[None, :, None]
-        self.into = self.table.gather(1, places // ROUND), places % ROUND
+        self.into = table.gather(1, places // ROUND), places % ROUND
+        # Each head's part of a page is one run of memory. List them in the order attention reads.
+        heads = cache.keys.shape[2]
+        runs = table[:, None] * heads + torch.arange(heads, device=device)[None, :, None]
+        self.runs = runs.flatten()
         return places, look_back(places, count * ROUND)
 
     def store(self, layer: int, k: Tensor, v: Tensor) -> tuple[Tensor, Tensor]:
@@ -273,8 +276,11 @@ class PagedView:
     def _store(self, pool: Tensor, new: Tensor) -> Tensor:
         page, offset = self.into
         pool[page, :, offset] = new.transpose(1, 2)
-        # Copy straight into [rows, heads, pages, ROUND, D], so that joining a row's pages is free.
-        return pool[self.table[:, None], self.heads].flatten(2, 3)
+        # On Apple GPUs PyTorch's `index_select` copies whole runs, eight bytes at a time. Plain
+        # indexing looks up every single number.
+        heads, size = pool.shape[1], pool.shape[3]
+        copied = pool.flatten(0, 1).index_select(0, self.runs)
+        return copied.view(len(self.rows), heads, -1, size)
 
     def advance(self, tokens: int) -> None:
         for owner in self.rows:

@@ -127,6 +127,7 @@ def print_table(rows: list[dict]) -> None:
     columns = {
         "first p50": ("first_token_p50", 1, "s"),
         "first p99": ("first_token_p99", 1, "s"),
+        "last sent": ("first_token_last_sent", 1, "s"),  # interruption's long prompt
         "gap p50": ("gap_p50", 1000, "ms"),
         "gap p99": ("gap_p99", 1000, "ms"),
         "gap max": ("gap_max", 1000, "ms"),

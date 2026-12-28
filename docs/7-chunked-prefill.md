@@ -33,4 +33,8 @@ right for everyone.
 
 ## Results
 
+The number to watch is the longest gap, not p99. One freeze gives each stream a single long gap, too
+few for the worst 1% to show. Chunking turns it into several shorter ones, which p99 does pick up, so
+p99 can look worse while the pause a reader notices gets shorter.
+
 Not measured yet. `python -m bench.run chunked` compares whole prompts with chunks of 256 and 1,024.

@@ -2,7 +2,8 @@ import pytest
 import torch
 from transformers import Qwen3Config, Qwen3ForCausalLM
 
-from server.weights import model_dir
+from core.model import Config, Qwen3
+from server.weights import load_model, model_dir
 
 # Qwen3's shape at a size that runs in milliseconds. The sizes all differ, so a swapped
 # dimension fails instead of passing by luck.
@@ -40,8 +41,18 @@ def tiny_weights(tiny_reference):
 
 
 @pytest.fixture(scope="session")
+def tiny_model(tiny_weights):
+    return Qwen3(Config.from_dict(TINY), tiny_weights)
+
+
+@pytest.fixture(scope="session")
 def real_model_dir():
     try:
         return model_dir()
     except FileNotFoundError:
         pytest.skip("Qwen3-0.6B isn't downloaded: python -m scripts.download_model")
+
+
+@pytest.fixture(scope="session")
+def real_model(real_model_dir):
+    return load_model(real_model_dir)

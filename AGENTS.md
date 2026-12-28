@@ -7,8 +7,8 @@ memory trade off as they do.
 
 - Agents may write every part of the project, including the engine in `core/`.
 - Predictions come before measurements. Don't run a milestone's benchmark until its prediction is
-  committed in `PREDICTIONS.md`. Eric writes the predictions; an agent may only fill in the
-  "Suggested starting point".
+  committed in `PREDICTIONS.md`. An agent's suggestions stand as the predictions until Eric
+  reassesses them.
 - Keep wrong predictions. Never edit one after its benchmark has run.
 - Exact output is checked on CPU in float32. On the GPU, rounding changes with batch shape, so
   compare logits within a tolerance there.

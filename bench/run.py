@@ -1,7 +1,7 @@
 """Run the benchmarks whose predictions are written, one milestone or all of them.
 
     python -m bench.run 5          one milestone
-    python -m bench.run all        every milestone with a prediction and no result yet
+    python -m bench.run all        every milestone with a prediction and no result as thorough yet
     python -m bench.run all --runs 1    a quicker, rougher pass
 
 Every run gets a fresh server and a discarded warm-up. Keep the Mac plugged in, with other heavy
@@ -10,6 +10,8 @@ apps closed.
 
 import argparse
 import asyncio
+import hashlib
+import json
 import re
 import statistics
 import subprocess
@@ -25,7 +27,7 @@ from bench.common import RESULTS, save
 from bench.loadgen import run as send
 from bench.loadgen import summarize
 from bench.servers import ours, peak_memory, running, vllm_metal
-from bench.workloads import build
+from bench.workloads import WORKLOADS, build
 
 ROOT = Path(__file__).parent.parent
 UNWRITTEN = "_to be written_"
@@ -47,44 +49,61 @@ def committed_predictions() -> str:
     )
 
 
-def measure(name: str, command: list[str], workload: str, runs: int) -> dict:
-    """One server on one workload: the median and range of each number over fresh servers."""
+def measure(name: str, command: Callable[..., list[str]], workload: str, runs: int) -> dict:
+    """One server on one workload: the median and range of each number over fresh servers.
+
+    Finished rows are kept, so a run that stops partway picks up where it left off, and
+    milestones that share a row measure it once.
+    """
+    started = command(max_length=WORKLOADS[workload].max_length)
+    row = {"server": name, "workload": workload, "runs": runs, "command": started}
+    kept = RESULTS / "scratch" / f"row-{digest(row)}.json"
+    if kept.exists():
+        print(f"  {name}, {workload}: already measured")
+        return json.loads(kept.read_text())
     results = []
     for i in range(runs):
         print(f"  {name}, {workload}, run {i + 1} of {runs} ...", end=" ", flush=True)
-        with running(command, RESULTS / "scratch" / f"{name}-{workload}-{i}.log") as (url, pid):
-            asyncio.run(send(url, build("warmup")))
-            before = stats(url)
-            timings = asyncio.run(send(url, build(workload)))
-            result = summarize(timings)
-            after = stats(url)
-            counts = {key: after[key] - before[key] for key in after}
-            if counts.get("slots"):
-                counts["idle_share"] = 1 - counts["useful"] / counts["slots"]
-            result |= counts
-            result["peak_memory_bytes"] = peak_memory(pid)
-        print(f"{result['tokens_per_second']:.0f} tokens/s")
-        results.append(result)
+        results.append(
+            one_run(started, workload, RESULTS / "scratch" / f"{name}-{workload}-{i}.log")
+        )
+        print(f"{results[-1]['tokens_per_second']:.0f} tokens/s")
         time.sleep(3)  # let the chip settle
-    summary = {}
     for key in results[0]:
         values = [r[key] for r in results if r[key] is not None]
         if values:
-            summary[key] = {
-                "median": statistics.median(values),
-                "range": [min(values), max(values)],
-            }
-    return {"server": name, "workload": workload, "command": command, **summary}
+            row[key] = {"median": statistics.median(values), "range": [min(values), max(values)]}
+    kept.write_text(json.dumps(row))
+    return row
+
+
+def digest(row: dict) -> str:
+    """Names a measurement by what was run, including the exact code of the engine and server."""
+    code = subprocess.check_output(
+        ["git", "rev-parse", "HEAD:core", "HEAD:server", "HEAD:bench/workloads.py"],
+        text=True,
+        cwd=ROOT,
+    )
+    return hashlib.sha256((json.dumps(row) + code).encode()).hexdigest()[:16]
+
+
+def one_run(command: list[str], workload: str, log: Path) -> dict:
+    with running(command, log) as (url, pid):
+        # The warm-up is the same workload with other prompts, because the first use of each
+        # tensor shape is slow on the GPU.
+        asyncio.run(send(url, build(workload, seed=1)))
+        before = stats(url)
+        result = summarize(asyncio.run(send(url, build(workload))))
+        counts = {key: value - before[key] for key, value in stats(url).items()}
+        if counts.get("slots"):
+            counts["idle_share"] = 1 - counts["useful"] / counts["slots"]
+        return result | counts | {"peak_memory_bytes": peak_memory(pid)}
 
 
 def stats(url: str) -> dict:
     """Our server's decode counts. Other servers don't have them."""
     response = httpx.get(f"{url}/stats")
     return response.json() if response.status_code == 200 else {}
-
-
-# The longest request in each workload, so that every server reserves the same room.
-LENGTH = {"single": 640, "queue8": 640, "uniform": 640, "mixed": 1536, "interruption": 4352}
 
 
 def script(module: str) -> Callable[[int], None]:
@@ -96,10 +115,7 @@ def compare(name: str, cases: list[tuple[str, Callable[..., list[str]], str]]):
     """An experiment made of (server name, how to start it, workload)."""
 
     def go(runs: int) -> None:
-        rows = [
-            measure(server, command(max_length=LENGTH[workload]), workload, runs)
-            for server, command, workload in cases
-        ]
+        rows = [measure(server, command, workload, runs) for server, command, workload in cases]
         save(name, {"runs": runs, "rows": rows})
         print_table(rows)
 
@@ -114,6 +130,7 @@ def print_table(rows: list[dict]) -> None:
         "gap p99": ("gap_p99", 1000, "ms"),
         "gap max": ("gap_max", 1000, "ms"),
         "tokens/s": ("tokens_per_second", 1, ""),
+        "idle slots": ("idle_share", 100, "%"),
         "memory": ("peak_memory_bytes", 1e-9, "GB"),
     }
     print(f"\n{'server':22}{'workload':14}" + "".join(f"{name:>12}" for name in columns))
@@ -122,23 +139,12 @@ def print_table(rows: list[dict]) -> None:
         for key, scale, unit in columns.values():
             value = row.get(key)
             cells.append(f"{value['median'] * scale:.2f} {unit}".strip() if value else "-")
-        print(
-            f"{row['server']:22}{row['workload']:14}"
-            + "".join(f"{cell:>12}" for cell in cells)
-            + (f"   {row['idle_share']['median']:.0%} of slots idle" if "idle_share" in row else "")
-        )
+        print(f"{row['server']:22}{row['workload']:14}" + "".join(f"{cell:>12}" for cell in cells))
     print()
 
 
 def policy(name: str, *options: str) -> Callable[..., list[str]]:
     return lambda **limits: ours("--scheduler", name, *options, **limits)
-
-
-def compare_with_vllm(runs: int) -> None:
-    script("bench.step_times")(runs)
-    ours_and_theirs = [("continuous", policy("continuous")), ("vllm-metal", vllm_metal)]
-    workloads = ("single", "uniform", "mixed", "interruption")
-    compare("6-comparison", [(*each, load) for load in workloads for each in ours_and_theirs])(runs)
 
 
 @dataclass(frozen=True)
@@ -148,8 +154,26 @@ class Experiment:
     run: Callable[[int], None]
 
 
-def served(title: str, result: str, *cases: tuple[str, Callable[..., list[str]], str]):
-    return Experiment(title, result, compare(result, list(cases)))
+def served(
+    title: str,
+    result: str,
+    *cases: tuple[str, Callable[..., list[str]], str],
+    first: Callable[[int], None] | None = None,
+) -> Experiment:
+    """An experiment that sends workloads to servers, after running `first` if there is one."""
+
+    def go(runs: int) -> None:
+        if first:
+            first(runs)
+        compare(result, list(cases))(runs)
+
+    return Experiment(title, result, go)
+
+
+def finished(result: str, runs: int) -> bool:
+    """Whether a result exists that is at least as thorough as the one asked for."""
+    path = RESULTS / f"{result}.json"
+    return path.exists() and json.loads(path.read_text())["runs"] >= runs
 
 
 EXPERIMENTS = {
@@ -169,7 +193,19 @@ EXPERIMENTS = {
         ("continuous", policy("continuous"), "mixed"),
         ("continuous", policy("continuous"), "interruption"),
     ),
-    "6": Experiment("6. ", "6-comparison", compare_with_vllm),
+    "6": served(
+        "6. ",
+        "6-comparison",
+        *(
+            (server, command, workload)
+            for workload in ("single", "uniform", "mixed", "interruption")
+            for server, command in (
+                ("continuous", policy("continuous")),
+                ("vllm-metal", vllm_metal),
+            )
+        ),
+        first=script("bench.step_times"),
+    ),
 }
 
 
@@ -192,13 +228,13 @@ def main() -> None:
             if args.milestone != "all":
                 sys.exit(f"{message}. Write it and commit it first.")
             print(f"Skipping: {message}.")
-        elif args.milestone == "all" and (RESULTS / f"{experiment.result}.json").exists():
+        elif args.milestone == "all" and finished(experiment.result, args.runs):
             print(f"Skipping: {title} already has a result.")
         else:
             print(f"Running {title}")
             try:
                 experiment.run(args.runs)
-            except (RuntimeError, httpx.HTTPError, OSError, subprocess.CalledProcessError) as error:
+            except (RuntimeError, httpx.HTTPError, OSError, ExceptionGroup) as error:
                 # One broken server shouldn't lose an evening of other results.
                 if args.milestone != "all":
                     raise

@@ -14,6 +14,10 @@ server for Apple Silicon. The aim isn't to win. It is to say where the gap comes
 | Prefix caching | Off |
 | Output | Greedy, end token ignored, so lengths are exact |
 
+Peak memory is reported but isn't held equal. This server reserves room for 16 requests of the longest
+length. vLLM sizes its cache from a share of the machine's memory instead, so a larger number there
+reflects a setting rather than waste.
+
 ## How to split the gap
 
 One comparison can't say why a server is slower. Three together can:

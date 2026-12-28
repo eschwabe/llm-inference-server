@@ -95,12 +95,21 @@ def running(command: list[str], log: Path):
                 time.sleep(0.5)
             yield url, process.pid
         finally:
-            for stop in (signal.SIGTERM, signal.SIGKILL):
-                try:
-                    os.killpg(process.pid, stop)
-                    process.wait(20)
-                    break
-                except subprocess.TimeoutExpired:
-                    continue
-                except ProcessLookupError:
-                    break
+            stop(process)
+
+
+def stop(process: subprocess.Popen, patience: float = 20) -> None:
+    """Stop a server and everything it started, so that nothing of it slows down the next one."""
+    for sign in (signal.SIGTERM, signal.SIGKILL):
+        deadline = time.time() + patience
+        while time.time() < deadline:
+            process.poll()  # collects the parent once it has ended, so it no longer counts
+            try:
+                os.killpg(process.pid, sign)
+            except (ProcessLookupError, PermissionError):
+                # Nobody is left. A Mac says "not permitted" when only ended processes remain.
+                process.wait(patience)
+                return
+            time.sleep(0.2)
+            sign = 0  # from here on, only ask whether the group still exists
+    process.wait(patience)

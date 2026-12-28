@@ -2,11 +2,12 @@
 
     python -m bench.run 5          one milestone
     python -m bench.run chunked    one stretch goal
-    python -m bench.run all        every milestone with a prediction and no result as thorough yet
+    python -m bench.run all        every milestone with a prediction
     python -m bench.run all --runs 1    a quicker, rougher pass
 
-Every run gets a fresh server and a discarded warm-up. Keep the Mac plugged in, with other heavy
-apps closed.
+Every run gets a fresh server and a discarded warm-up. Server runs already made with the same code
+are kept in results/scratch, so a pass that stopped partway can be started again. Keep the Mac
+plugged in, with other heavy apps closed.
 """
 
 import argparse
@@ -158,7 +159,6 @@ def policy(name: str, *options: str, batch: int = 16) -> Callable[..., list[str]
 @dataclass(frozen=True)
 class Experiment:
     title: str  # how its heading in PREDICTIONS.md starts
-    result: str  # the file it writes last
     run: Callable[[int], None]
 
 
@@ -175,18 +175,12 @@ def served(
             first(runs)
         compare(result, list(cases))(runs)
 
-    return Experiment(title, result, go)
-
-
-def finished(result: str, runs: int) -> bool:
-    """Whether a result exists that is at least as thorough as the one asked for."""
-    path = RESULTS / f"{result}.json"
-    return path.exists() and json.loads(path.read_text())["runs"] >= runs
+    return Experiment(title, go)
 
 
 EXPERIMENTS = {
-    "1": Experiment("1. ", "1-layer-times", script("bench.layer_times")),
-    "2": Experiment("2. ", "2-cache-growth", script("bench.cache_growth")),
+    "1": Experiment("1. ", script("bench.layer_times")),
+    "2": Experiment("2. ", script("bench.cache_growth")),
     "3": served(
         "3. ",
         "3-one-at-a-time",
@@ -266,8 +260,6 @@ def main() -> None:
             if args.milestone != "all":
                 sys.exit(f"{message}. Write it and commit it first.")
             print(f"Skipping: {message}.")
-        elif args.milestone == "all" and finished(experiment.result, args.runs):
-            print(f"Skipping: {title} already has a result.")
         else:
             print(f"Running {title}")
             try:

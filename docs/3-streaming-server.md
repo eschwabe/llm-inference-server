@@ -41,9 +41,17 @@ starts. Its first token is late because of other people's output, not because th
 
 - The tests in `tests/test_server.py` cover streaming, limits, disconnects and engine failure against
   a real server on a tiny model.
-- The other half, running the same load generator against vllm-metal, needs the Mac.
+- The same load generator runs unchanged against vllm-metal 0.36.0.
 
 ## Results
 
-Not measured yet. Start the server with `--scheduler serial`, then run
-`python -m bench.loadgen queue8`.
+Eight requests at once, each with 512 tokens in and 128 out:
+
+| | First token, median | First token, last request | Tokens per second |
+|---|---|---|---|
+| One at a time | 3.37 s | 6.67 s | 136 |
+| vllm-metal | 0.42 s | 0.42 s | 846 |
+
+A request alone gets its first token in 0.07 s. The last of eight waited 100 times as long, nearly all
+of it spent on other people's answers. The arithmetic agrees: seven requests of 0.066 s prefill and 127
+steps of 6.9 ms, plus one more prefill, come to 6.7 s.

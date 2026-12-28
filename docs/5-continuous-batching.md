@@ -38,5 +38,19 @@ packed at the front, so decode reads a plain slice of memory instead of copying 
 
 ## Results
 
-Not measured yet. Run `python -m bench.loadgen mixed` against `--scheduler static` and
-`--scheduler continuous`. The `interruption` workload needs `--max-length 4352`.
+The `mixed` workload, with 64 requests arriving over 14 seconds:
+
+| | Static | Continuous |
+|---|---|---|
+| Tokens per second | 363 | 554 |
+| Idle slots | 57% | 29% |
+| First token, median | 11.9 s | 3.8 s |
+| Gap between tokens, median | 17.6 ms | 20.0 ms |
+| Longest gap | 31 ms | 155 ms |
+
+Throughput rose 1.53 times, and the first token came 3 times sooner. The streams pay for it: they
+now pause whenever someone else's prompt runs.
+
+The remaining idle slots are mostly at the start of the run, before 16 requests have arrived, and at
+the end, when fewer than 16 are left. In the `interruption` workload, a 4,096-token prompt froze
+eight active streams for 0.81 s.

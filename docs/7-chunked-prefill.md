@@ -18,12 +18,13 @@ token.
 ## The trade
 
 - **Active streams gain.** Their longest gap falls from one whole prefill to one chunk.
-- **The long prompt pays.** A decode step now sits between its chunks, so its first token comes later.
+- **The long prompt usually pays.** A decode step now sits between its chunks, so with small chunks its
+  first token comes later.
 - **Chunks have a floor.** Every step reads all the weights, however few tokens it takes. Very small
   chunks spend most of their time on that and cut total throughput.
 
-So the chunk size sets the balance between smooth streams and a fast first token. Neither end is
-right for everyone.
+So small chunks favour smooth streams, and larger ones a fast first token. No size is right for
+everyone.
 
 ## Check
 
@@ -35,6 +36,23 @@ right for everyone.
 
 The number to watch is the longest gap, not p99. One freeze gives each stream a single long gap, too
 few for the worst 1% to show. Chunking turns it into several shorter ones, which p99 does pick up, so
-p99 can look worse while the pause a reader notices gets shorter.
+p99 looks worse while the pause a reader notices gets shorter.
 
-Not measured yet. `python -m bench.run chunked` compares whole prompts with chunks of 256 and 1,024.
+A 4,096-token prompt arriving among eight active streams:
+
+| | Whole prompt | Chunks of 1,024 | Chunks of 256 |
+|---|---|---|---|
+| Longest gap | 811 ms | 228 ms | 88 ms |
+| p99 gap | 31 ms | 167 ms | 72 ms |
+| Long prompt's first token | 0.80 s | 0.72 s | 0.96 s |
+| Tokens per second | 361 | 366 | 351 |
+
+Chunks of 256 made the longest gap 9 times shorter, not 16, because each gap also holds a decode step
+and later chunks look back at more tokens. The price was a first token 0.16 s later.
+
+Chunks of 1,024 beat the whole prompt on everything but p99, even on the long prompt's own first
+token. Reading 4,096 tokens in one step takes 6 times as long as reading 1,024, so four chunks finish
+sooner despite the decode steps between them.
+
+On the `mixed` workload, where no prompt is longer than 1,024 tokens, chunks of 256 cost 5% of
+throughput and cut the longest gap from 155 to 63 ms.

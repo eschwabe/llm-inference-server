@@ -33,7 +33,7 @@ Four details distinguish Qwen3 from a textbook transformer:
 
 Reading a prompt handles all its tokens in one pass, so the GPU has plenty to do and compute is the
 limit. Generating one token still reads all 1.19 GB of weights but does only one token's worth of
-arithmetic, so memory bandwidth is the limit. Nearly every later trade-off comes from that
+arithmetic, so memory bandwidth sets the ceiling. Nearly every later trade-off comes from that
 difference.
 
 ## Check
@@ -43,6 +43,19 @@ a limit of 0.001. The test is `tests/test_model.py`.
 
 ## Results
 
-Not measured yet. `python -m bench.layer_times` runs once the prediction is committed. It waits for
-the GPU after every layer to time each one, which slows the pass down, so it also prints the time
-for an untouched pass.
+A 512-token prompt, on the benchmark Mac:
+
+| Part | Time | Share |
+|---|---|---|
+| Attention | 42.9 ms | 37% |
+| Feed-forward | 32.6 ms | 28% |
+| Normalization | 24.7 ms | 21% |
+| Output layer | 17.1 ms | 15% |
+
+`python -m bench.layer_times` waits for the GPU after every layer to time each one. That slows the
+pass from 78 to 117 ms, so read the shares as a rough guide.
+
+The prediction counted weights and put feed-forward first. That missed two things. Attention costs
+more than its weights suggest: it leads even with normalization left out. And normalization has
+almost no weights, yet takes time, because it runs over every value several times per layer, in
+float32. Its share is probably too high here, since it is the part timed most often.

@@ -29,7 +29,26 @@ uv run pytest
 | Stretch | Paged KV cache | More requests fit in the same memory |
 | Stretch | Prefix caching | Prompts that start the same way skip the shared part |
 
-Predictions are written in [PREDICTIONS.md](PREDICTIONS.md) before anything is measured.
+Predictions are written in [PREDICTIONS.md](PREDICTIONS.md) before anything is measured, with the
+result next to each.
+
+## Results
+
+Tokens per second on the benchmark Mac, for 64 requests of mixed length:
+
+| | Tokens per second | First token, median |
+|---|---|---|
+| Static batching | 363 | 11.9 s |
+| Continuous batching | 554 | 3.8 s |
+| vllm-metal 0.36.0 | 856 | 0.7 s |
+
+- **Batching gives the most.** One request at a time makes 131 tokens a second. Sixteen equal requests
+  together make 611.
+- **The gap to vllm-metal** is 1.4 times with equal requests and up to 2.3 times when lengths differ.
+  The widest gap is mostly because every row of the cache is read as wide as the longest.
+  [The comparison](docs/6-comparison.md) explains it.
+- **Smooth or fast.** Reading long prompts in chunks of 256 tokens cuts the longest pause from 811 to
+  88 ms, and the long prompt starts 0.16 s later.
 
 ## Benchmarks
 
@@ -46,8 +65,9 @@ Then plug the Mac in, close other heavy apps, and run every milestone that has a
 uv run python -m bench.run all
 ```
 
-Each number is the median of five runs, and every run gets a fresh server. Add `--runs 1` for a quick
-rough pass. Results go in `results/`. If it stops partway, run it again: it skips what is done.
+Each number is the median of five runs, and every run gets a fresh server. Add `--runs 1` for a
+quick rough pass. Results go in `results/`, over the ones there. If it stops partway, run it again:
+it keeps the server runs already done with the same code.
 
 ## Benchmark machine
 

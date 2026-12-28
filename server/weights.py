@@ -15,6 +15,10 @@ REVISION = "c1899de289a04d12100db370d81485cdf75e47ca"
 FILES = ["config.json", "generation_config.json", "tokenizer.json", "*.safetensors"]
 
 
+def best_device() -> str:
+    return "mps" if torch.backends.mps.is_available() else "cpu"
+
+
 def model_dir(download: bool = False) -> Path:
     """The local folder that holds the model. Raises if it isn't downloaded yet."""
     path = snapshot_download(
@@ -27,6 +31,11 @@ def model_dir(download: bool = False) -> Path:
 
 def load_config(path: Path) -> dict:
     return json.loads((path / "config.json").read_text())
+
+
+def load_end_tokens(path: Path) -> list[int]:
+    ids = json.loads((path / "generation_config.json").read_text())["eos_token_id"]
+    return ids if isinstance(ids, list) else [ids]
 
 
 def load_weights(

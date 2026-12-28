@@ -16,12 +16,8 @@ Rows of different lengths can share a step because each row has its own position
 Nothing is padded: a row's tokens start at column 0 of its slot, and the mask hides what lies beyond
 its length, including anything the slot's last owner left there.
 
-Two choices keep the step cheap:
-
-- **New requests take the lowest free slot.** The slots in use stay packed at the front, so decode
-  reads a plain slice of memory instead of copying scattered rows.
-- **Reads are rounded up to 64 tokens.** On Apple GPUs PyTorch prepares each new tensor shape
-  separately, and an exact read would have a new shape at every step.
+One choice keeps the step cheap: new requests take the lowest free slot. The slots in use stay
+packed at the front, so decode reads a plain slice of memory instead of copying scattered rows.
 
 ## What it still costs
 

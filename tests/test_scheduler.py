@@ -1,6 +1,4 @@
-import json
 import random
-from pathlib import Path
 
 import pytest
 import torch
@@ -9,8 +7,8 @@ from core.batch import PaddedCache, pad
 from core.generate import generate
 from core.request import Request
 from core.scheduler import ContinuousScheduler, SerialScheduler, StaticScheduler
+from tests.prompts import PROMPTS
 
-PROMPTS = json.loads((Path(__file__).parent / "prompts.json").read_text())
 BATCHED = [StaticScheduler, ContinuousScheduler]
 
 
@@ -114,6 +112,7 @@ def test_a_thousand_random_requests_leak_nothing(tiny_model, policy):
         scheduler.step()
         assert len(scheduler.running()) <= 8
         assert sorted([*scheduler.cache.free, *scheduler.slots]) == list(range(8))
+    assert not scheduler.step()  # frees the last slots, and has nothing else to do
     assert sorted(scheduler.cache.free) == list(range(8))
     assert scheduler.cache.lengths == [0] * 8
 

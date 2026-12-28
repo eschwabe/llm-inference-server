@@ -11,7 +11,7 @@ import torch
 from core.batch import PaddedCache, pad
 from core.cache import KVCache, SlotCache
 from core.model import Qwen3
-from core.request import Request, State
+from core.request import Request
 from core.sampler import choose
 
 
@@ -27,11 +27,15 @@ class Scheduler:
         self.stats = Counter(steps=0, rows=0, useful=0)
         self.waiting: deque[Request] = deque()
 
-    def submit(self, request: Request) -> None:
+    def check(self, request: Request) -> None:
+        """Raise ValueError if this request could never run. Safe from any thread."""
         if not request.prompt or request.max_tokens < 1:
             raise ValueError("a request needs a prompt and room for at least one token")
         if request.length > self.max_length:
             raise ValueError(f"prompt and output need {request.length} of {self.max_length} tokens")
+
+    def submit(self, request: Request) -> None:
+        self.check(request)
         self.waiting.append(request)
 
     def step(self) -> bool:
@@ -43,10 +47,13 @@ class Scheduler:
         raise NotImplementedError
 
     def drop_cancelled(self) -> None:
-        """Finish requests that were cancelled before they started."""
+        """Finish cancelled requests. A running one still holds its place, for `step` to free."""
         for request in [r for r in self.waiting if r.cancelled]:
             self.waiting.remove(request)
             request.finish("cancelled")
+        for request in self.running():
+            if request.cancelled:
+                request.finish("cancelled")
 
     def fail_all(self) -> None:
         for request in [*self.running(), *self.waiting]:
@@ -65,18 +72,13 @@ class SerialScheduler(Scheduler):
 
     def step(self) -> bool:
         self.drop_cancelled()
-        if self.current and self.current.cancelled:
-            self.current.finish("cancelled")
         if self.current and self.current.finished:
             self.current = self.cache = None
         if not self.current:
             if not self.waiting:
                 return False
             self.current = self.waiting.popleft()
-            self.current.state = State.PREFILLING
-            self.cache = KVCache(
-                self.model.config, 1, self.current.length, self.model.dtype, self.model.device
-            )
+            self.cache = KVCache(self.model, 1, self.current.length)
 
         request = self.current
         if request.output:
@@ -100,36 +102,28 @@ class StaticScheduler(Scheduler):
         super().__init__(model, max_length, batch)
         self.group: list[Request] = []
         self.cache: PaddedCache | None = None
-        self.last: list[int] = []  # each row's newest token
 
     def running(self) -> list[Request]:
         return [r for r in self.group if not r.finished]
 
     def step(self) -> bool:
         self.drop_cancelled()
-        for request in self.running():
-            if request.cancelled:
-                request.finish("cancelled")
-        if self.group and not self.running():
+        running = self.running()
+        if running:
+            self.stats.update(steps=1, rows=len(self.group), useful=len(running))
+            tokens = torch.tensor([r.output[-1:] for r in self.group], device=self.model.device)
+        else:
             self.group, self.cache = [], None
-
-        if self.group:
-            self.stats.update(steps=1, rows=len(self.group), useful=len(self.running()))
-            tokens = torch.tensor(self.last, device=self.model.device)[:, None]
-        elif self.waiting:
+            if not self.waiting:
+                return False
             count = min(self.batch, len(self.waiting))
             self.group = [self.waiting.popleft() for _ in range(count)]
-            for request in self.group:
-                request.state = State.PREFILLING
             tokens, padding = pad([r.prompt for r in self.group], self.model.device)
             capacity = tokens.shape[1] + max(r.max_tokens for r in self.group) - 1
             self.cache = PaddedCache(self.model, padding, capacity)
-        else:
-            return False
 
         logits = self.model(tokens, self.cache, last_only=True)
-        self.last = choose(logits[:, -1], self.group)
-        for request, token in zip(self.group, self.last, strict=True):
+        for request, token in zip(self.group, choose(logits[:, -1], self.group), strict=True):
             if not request.finished:
                 request.receive(token)
         return True
@@ -147,10 +141,14 @@ class ContinuousScheduler(Scheduler):
         self.slots: dict[int, Request] = {}
 
     def running(self) -> list[Request]:
-        return list(self.slots.values())
+        return [r for r in self.slots.values() if not r.finished]
 
     def step(self) -> bool:
-        self.retire()
+        self.drop_cancelled()
+        for slot in [slot for slot, request in self.slots.items() if request.finished]:
+            del self.slots[slot]
+            self.cache.release(slot)
+
         if self.waiting and self.cache.free:
             self.prefill(self.waiting.popleft())
         elif self.slots:
@@ -159,35 +157,20 @@ class ContinuousScheduler(Scheduler):
             return False
         return True
 
-    def retire(self) -> None:
-        self.drop_cancelled()
-        for slot, request in list(self.slots.items()):
-            if request.cancelled:
-                request.finish("cancelled")
-            if request.finished:
-                del self.slots[slot]
-                self.cache.release(slot)
-
     def prefill(self, request: Request) -> None:
         slot = self.cache.take()
         self.slots[slot] = request
-        request.state = State.PREFILLING
         tokens = torch.tensor([request.prompt], device=self.model.device)
-        logits = self.model(tokens, self.cache.prefill(slot), last_only=True)
+        logits = self.model(tokens, self.cache.one(slot), last_only=True)
         request.receive(choose(logits[:, -1], [request])[0])
 
     def decode(self) -> None:
-        slots = sorted(self.slots)
-        view = self.cache.decode(slots)
-        self.stats.update(steps=1, rows=view.last, useful=len(slots))
+        view = self.cache.many(list(self.slots))
         # Free slots below the last one in use are computed as well, and ignored.
-        newest = [0] * view.last
-        for slot in slots:
-            newest[slot] = self.slots[slot].output[-1]
-        tokens = torch.tensor(newest, device=self.model.device)[:, None]
-        logits = self.model(tokens, view, last_only=True)[:, -1]
-        if len(slots) < view.last:
-            logits = logits[torch.tensor(slots, device=logits.device)]
-        requests = [self.slots[slot] for slot in slots]
-        for request, token in zip(requests, choose(logits, requests), strict=True):
-            request.receive(token)
+        rows = [self.slots.get(slot) for slot in range(view.last)]
+        self.stats.update(steps=1, rows=len(rows), useful=len(self.slots))
+        newest = [[r.output[-1] if r else 0] for r in rows]
+        logits = self.model(torch.tensor(newest, device=self.model.device), view, last_only=True)
+        for request, token in zip(rows, choose(logits[:, -1], rows), strict=True):
+            if request:
+                request.receive(token)

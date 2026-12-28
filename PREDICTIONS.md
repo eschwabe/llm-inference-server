@@ -2,7 +2,8 @@
 
 Each one is written before its benchmark runs, and stays as written even when it turns out wrong.
 Give a number and a reason. The "suggested starting point" comes from an agent: it shows a way to
-reason about the question and may be wrong.
+reason about the question and may be wrong. For now the suggestions stand as the predictions, at
+Eric's request. Eric will reassess them once everything is built.
 
 Two numbers do most of the work:
 
@@ -15,11 +16,12 @@ Two numbers do most of the work:
 **Question:** Which layer type takes most of the time for a 512-token prompt: attention,
 feed-forward, normalization or the output layer? What share?
 
-**Suggested starting point:** Feed-forward, about half. Each layer's feed-forward weights hold 9.4M
-values against 4.7M for attention, so it does about twice the multiplication. Attention also
-compares every token with every other, but at 512 tokens that adds little.
+**Suggested starting point:** Feed-forward, about 45%. Across the 28 layers, feed-forward weights hold
+264M values and attention weights 176M. The output layer holds 156M, and this benchmark scores every
+token with it. If time follows multiplication, that splits 44%, 30% and 26%. Attention also compares
+every token with every other, but at 512 tokens that adds little.
 
-**Prediction:** _to be written_
+**Prediction:** As suggested above.
 
 **Result:** _not measured_
 
@@ -32,7 +34,7 @@ ratio between them at 256 tokens?
 token grows in a straight line, after a flat start while the GPU still has compute to spare. With
 the cache it stays almost flat. Guess 5 to 15 times apart at 256 tokens.
 
-**Prediction:** _to be written_
+**Prediction:** As suggested above.
 
 **Result:** _not measured_
 
@@ -45,7 +47,7 @@ first token?
 that is 7 × (prefill + 128 ÷ decode speed) + prefill. At 60 tokens a second and 0.2 s to prefill, it
 comes to about 16.5 s.
 
-**Prediction:** _to be written_
+**Prediction:** As suggested above.
 
 **Result:** _not measured_
 
@@ -57,7 +59,7 @@ comes to about 16.5 s.
 evenly over 16 to 512, the average is 264 and the longest of 16 is about 483, so about 45% of slots
 are idle.
 
-**Prediction:** _to be written_
+**Prediction:** As suggested above.
 
 **Result:** _not measured_
 
@@ -70,7 +72,7 @@ happens to active streams when a long prompt arrives?
 times. Expect less, perhaps 1.4 times, because each arrival's prefill stops everyone else. A
 4,096-token prompt should freeze the active streams for its whole prefill, perhaps 1 to 3 seconds.
 
-**Prediction:** _to be written_
+**Prediction:** As suggested above.
 
 **Result:** _not measured_
 
@@ -82,7 +84,7 @@ times. Expect less, perhaps 1.4 times, because each arrival's prefill stops ever
 against PyTorch. At 16, perhaps 2 to 3 times faster, where the extra comes from batching and
 scheduling.
 
-**Prediction:** _to be written_
+**Prediction:** As suggested above.
 
 **Result:** _not measured_
 
@@ -95,7 +97,7 @@ for the others, and to the long prompt's own time to first token?
 about one chunk, near 16 times shorter. The long prompt's first token comes later, since 16 decode
 steps now sit between its chunks.
 
-**Prediction:** _to be written_
+**Prediction:** As suggested above.
 
 **Result:** _not measured_
 
@@ -108,7 +110,7 @@ cost in speed?
 about 800 at most, so about 1.9 times as many should fit. Plain PyTorch has to copy pages together
 at each step, so expect decode to be 10% to 40% slower.
 
-**Prediction:** _to be written_
+**Prediction:** As suggested above.
 
 **Result:** _not measured_
 
@@ -120,6 +122,6 @@ how much does time to first token fall?
 **Suggested starting point:** Only 64 of 1,088 tokens are left to process, but a small prefill has a
 fixed cost of about one decode step. Guess 5 to 10 times faster rather than 17.
 
-**Prediction:** _to be written_
+**Prediction:** As suggested above.
 
 **Result:** _not measured_

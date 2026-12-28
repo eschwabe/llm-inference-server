@@ -26,6 +26,10 @@ class Engine:
         self.inbox.put(None)
         self.thread.join()
 
+    def check(self, request: Request) -> None:
+        """Raise ValueError if this request could never run."""
+        self.scheduler.check(request)
+
     def submit(self, request: Request) -> None:
         self.inbox.put(request)
         if self.failed:  # checked after the put, so a request can't slip in as the engine dies
@@ -41,7 +45,12 @@ class Engine:
                     if request is None:
                         self.scheduler.fail_all()
                         return
-                    self.scheduler.submit(request)
+                    try:
+                        self.scheduler.submit(request)
+                    except ValueError:
+                        log.exception("refused a request that should have been checked earlier")
+                        request.finish("error")
+                        continue
                     busy = True
                 busy = self.scheduler.step()
         except Exception:

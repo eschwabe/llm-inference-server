@@ -22,18 +22,15 @@ class PaddedCache(KVCache):
     """A cache for left-padded rows. Padding is stored like any token, but nobody looks at it."""
 
     def __init__(self, model: Qwen3, padding: Tensor, capacity: int):
-        super().__init__(model.config, len(padding), capacity, model.dtype, model.device)
-        self.padding = padding
+        super().__init__(model, len(padding), capacity)
+        self.padding = padding[:, None]  # [B, 1]
 
-    def positions(self, tokens: int) -> Tensor:
-        # Each row counts from its first real token, just as it would alone.
-        return (super().positions(tokens) - self.padding[:, None]).clamp(min=0)
-
-    def mask(self, tokens: int) -> Tensor:
-        total = self.length + tokens
-        columns = torch.arange(total, device=self.keys.device)
-        rows = columns[-tokens:, None]
-        real = columns >= self.padding[:, None, None]
+    def begin(self, tokens: int) -> tuple[Tensor, Tensor]:
+        places, mask = super().begin(tokens)
+        columns = torch.arange(self.width, device=places.device)
+        real = columns >= self.padding
         # A token always sees itself, padding included. With nothing to look at, its softmax would
         # divide by zero, and the NaN would spread to the real tokens.
-        return ((columns <= rows) & real | (columns == rows))[:, None]
+        itself = columns == places[..., None]
+        # Each row counts from its first real token, just as it would alone.
+        return (places - self.padding).clamp(min=0), mask & real[:, None, None] | itself

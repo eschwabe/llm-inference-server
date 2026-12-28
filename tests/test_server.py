@@ -100,6 +100,13 @@ def test_end_token_stops_unless_ignored(tiny_model):
     assert ignored["token_ids"] == expected
 
 
+def test_stats_count_and_reset(server):
+    server.complete(prompt=[1], max_tokens=5)
+    assert server.client.get("/stats").json()["useful"] == 4
+    server.client.post("/stats/reset")
+    assert not any(server.client.get("/stats").json().values())
+
+
 def test_a_seed_repeats_a_random_answer(server):
     ask = {"prompt": [1], "max_tokens": 20, "temperature": 1.0, "return_token_ids": True}
     answers = [server.complete(**ask, seed=s).json()["choices"][0]["token_ids"] for s in (1, 1, 2)]

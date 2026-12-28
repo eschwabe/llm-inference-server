@@ -57,11 +57,11 @@ def measure(name: str, command: Callable[..., list[str]], workload: str, runs: i
     milestones that share a row measure it once.
     """
     started = command(max_length=WORKLOADS[workload].max_length)
-    row = {"server": name, "workload": workload, "runs": runs, "command": started}
+    row = {"workload": workload, "runs": runs, "command": started}
     kept = RESULTS / "scratch" / f"row-{digest(row)}.json"
     if kept.exists():
         print(f"  {name}, {workload}: already measured")
-        return json.loads(kept.read_text())
+        return {"server": name, **json.loads(kept.read_text())}
     results = []
     for i in range(runs):
         print(f"  {name}, {workload}, run {i + 1} of {runs} ...", end=" ", flush=True)
@@ -75,7 +75,7 @@ def measure(name: str, command: Callable[..., list[str]], workload: str, runs: i
         if values:
             row[key] = {"median": statistics.median(values), "range": [min(values), max(values)]}
     kept.write_text(json.dumps(row))
-    return row
+    return {"server": name, **row}
 
 
 def digest(row: dict) -> str:
@@ -93,16 +93,16 @@ def one_run(command: list[str], workload: str, log: Path) -> dict:
         # The warm-up is the same workload with other prompts, because the first use of each
         # tensor shape is slow on the GPU.
         asyncio.run(send(url, build(workload, seed=1)))
-        before = stats(url)
+        httpx.post(f"{url}/stats/reset")  # other servers have neither this nor /stats
         result = summarize(asyncio.run(send(url, build(workload))))
-        counts = {key: value - before[key] for key, value in stats(url).items()}
+        counts = stats(url)
         if counts.get("slots"):
             counts["idle_share"] = 1 - counts["useful"] / counts["slots"]
         return result | counts | {"peak_memory_bytes": peak_memory(pid)}
 
 
 def stats(url: str) -> dict:
-    """Our server's decode counts. Other servers don't have them."""
+    """Our server's counts since the last reset. Other servers don't have them."""
     response = httpx.get(f"{url}/stats")
     return response.json() if response.status_code == 200 else {}
 

@@ -1,17 +1,9 @@
-"""One request and its life: waiting, prefilling, decoding, finished."""
+"""One request: what it asks for, what it has been given, and why it ended."""
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from enum import Enum
 
 import torch
-
-
-class State(Enum):
-    WAITING = "waiting"
-    PREFILLING = "prefilling"
-    DECODING = "decoding"
-    FINISHED = "finished"
 
 
 @dataclass(eq=False)
@@ -25,7 +17,6 @@ class Request:
     # Called on the engine thread with (token, None) for each token, then (None, reason) once.
     emit: Callable[[int | None, str | None], None] = lambda token, reason: None
 
-    state: State = State.WAITING
     output: list[int] = field(default_factory=list)
     finish_reason: str | None = None
     cancelled: bool = False
@@ -42,7 +33,7 @@ class Request:
 
     @property
     def finished(self) -> bool:
-        return self.state is State.FINISHED
+        return self.finish_reason is not None
 
     def cancel(self) -> None:
         """Ask the engine to drop this request before its next step. Safe from any thread."""
@@ -50,7 +41,6 @@ class Request:
 
     def receive(self, token: int) -> None:
         """Take the next token, pass it on, and finish if it was the last."""
-        self.state = State.DECODING
         self.output.append(token)
         self.emit(token, None)
         if token in self.end_tokens:
@@ -60,6 +50,5 @@ class Request:
 
     def finish(self, reason: str) -> None:
         if not self.finished:
-            self.state = State.FINISHED
             self.finish_reason = reason
             self.emit(None, reason)

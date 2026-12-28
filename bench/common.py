@@ -9,11 +9,9 @@ from pathlib import Path
 
 import torch
 
+from server.weights import best_device
+
 RESULTS = Path(__file__).parent.parent / "results"
-
-
-def best_device() -> str:
-    return "mps" if torch.backends.mps.is_available() else "cpu"
 
 
 def arguments(description: str) -> argparse.ArgumentParser:

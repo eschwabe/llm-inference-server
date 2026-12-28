@@ -10,7 +10,7 @@ import torch
 
 from core.cache import KVCache
 from core.model import Qwen3
-from core.request import Request, State
+from core.request import Request
 from core.sampler import choose
 
 
@@ -22,11 +22,15 @@ class Scheduler:
         self.max_length = max_length
         self.waiting: deque[Request] = deque()
 
-    def submit(self, request: Request) -> None:
+    def check(self, request: Request) -> None:
+        """Raise ValueError if this request could never run. Safe from any thread."""
         if not request.prompt or request.max_tokens < 1:
             raise ValueError("a request needs a prompt and room for at least one token")
         if request.length > self.max_length:
             raise ValueError(f"prompt and output need {request.length} of {self.max_length} tokens")
+
+    def submit(self, request: Request) -> None:
+        self.check(request)
         self.waiting.append(request)
 
     def step(self) -> bool:
@@ -38,10 +42,13 @@ class Scheduler:
         raise NotImplementedError
 
     def drop_cancelled(self) -> None:
-        """Finish requests that were cancelled before they started."""
+        """Finish cancelled requests. A running one still holds its place, for `step` to free."""
         for request in [r for r in self.waiting if r.cancelled]:
             self.waiting.remove(request)
             request.finish("cancelled")
+        for request in self.running():
+            if request.cancelled:
+                request.finish("cancelled")
 
     def fail_all(self) -> None:
         for request in [*self.running(), *self.waiting]:
@@ -60,18 +67,13 @@ class SerialScheduler(Scheduler):
 
     def step(self) -> bool:
         self.drop_cancelled()
-        if self.current and self.current.cancelled:
-            self.current.finish("cancelled")
         if self.current and self.current.finished:
             self.current = self.cache = None
         if not self.current:
             if not self.waiting:
                 return False
             self.current = self.waiting.popleft()
-            self.current.state = State.PREFILLING
-            self.cache = KVCache(
-                self.model.config, 1, self.current.length, self.model.dtype, self.model.device
-            )
+            self.cache = KVCache(self.model, 1, self.current.length)
 
         request = self.current
         new = request.output[-1:] or request.prompt

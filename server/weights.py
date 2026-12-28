@@ -15,6 +15,10 @@ REVISION = "c1899de289a04d12100db370d81485cdf75e47ca"
 FILES = ["config.json", "generation_config.json", "tokenizer.json", "*.safetensors"]
 
 
+def best_device() -> str:
+    return "mps" if torch.backends.mps.is_available() else "cpu"
+
+
 def model_dir(download: bool = False) -> Path:
     """The local folder that holds the model. Raises if it isn't downloaded yet."""
     path = snapshot_download(

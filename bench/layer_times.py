@@ -1,11 +1,10 @@
 """Milestone 1: where does a forward pass spend its time? Run: python -m bench.layer_times"""
 
-import argparse
 import statistics
 
 import torch
 
-from bench.common import best_device, now, save
+from bench.common import arguments, now, save
 from server.weights import load_model, model_dir
 
 PARTS = ["attention", "feed_forward", "norm", "logits"]
@@ -40,11 +39,8 @@ def measure(model, tokens: torch.Tensor, device: str) -> dict[str, float]:
 
 
 def main() -> None:
-    args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument("--device", default=best_device())
-    args.add_argument("--dtype", default="bfloat16")
+    args = arguments(__doc__)
     args.add_argument("--tokens", type=int, default=512)
-    args.add_argument("--runs", type=int, default=5)
     args = args.parse_args()
 
     model = load_model(model_dir(), getattr(torch, args.dtype), args.device)

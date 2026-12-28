@@ -4,6 +4,7 @@ Shapes use these letters: B batch, T tokens, H heads, D values per head.
 """
 
 from dataclasses import dataclass, fields
+from functools import partial
 
 import torch
 import torch.nn.functional as F
@@ -55,6 +56,11 @@ def rotate(x: Tensor, cos: Tensor, sin: Tensor) -> Tensor:
     return x * cos + torch.cat([-second, first], dim=-1) * sin
 
 
+def look_back(positions: Tensor, width: int) -> Tensor:
+    """What each position may see, itself and all before it: [B, T] to [B, 1, T, width]."""
+    return (torch.arange(width, device=positions.device) <= positions[..., None])[:, None]
+
+
 class Qwen3:
     """The model as a function of token IDs. It holds weights and no other state."""
 
@@ -83,23 +89,47 @@ class Qwen3:
         return self.embedding.dtype
 
     @torch.inference_mode()
-    def __call__(self, tokens: Tensor) -> Tensor:
-        """Token IDs [B, T] in, a score for every possible next token [B, T, vocab] out."""
+    def __call__(self, tokens: Tensor, cache=None, last_only: bool = False) -> Tensor:
+        """Token IDs [B, T] in, a score for every possible next token [B, T, vocab] out.
+
+        With a cache, `tokens` holds only the tokens it hasn't seen, and the cache says where they
+        sit and what they may look at. `last_only` scores just the last position, which is all that
+        generation needs.
+        """
         c = self.config
-        positions = torch.arange(tokens.shape[1], device=tokens.device)[None]
+        T = tokens.shape[1]
+        if cache:
+            positions, mask = cache.begin(T)
+        else:
+            positions = torch.arange(T, device=tokens.device)[None]
+            mask = look_back(positions, T)
+        # One row per query, with the queries lined up as `attention` does it.
+        mask = mask.repeat(1, 1, c.num_attention_heads // c.num_key_value_heads, 1)
         cos, sin = rope_table(positions, c.head_dim, c.rope_theta)
         rope = cos.to(self.dtype), sin.to(self.dtype)
 
         x = F.embedding(tokens, self.embedding)
-        for layer in self.layers:
-            x = x + self.attention(layer, self.norm(x, layer["input_layernorm"]), rope)
+        for i, layer in enumerate(self.layers):
+            store = partial(cache.store, i) if cache else None
+            x = x + self.attention(layer, self.norm(x, layer["input_layernorm"]), rope, mask, store)
             x = x + self.feed_forward(layer, self.norm(x, layer["post_attention_layernorm"]))
+        if cache:
+            cache.advance(T)
+        if last_only:
+            x = x[:, -1:]
         return self.logits(self.norm(x, self.final_norm))
 
     def norm(self, x: Tensor, weight: Tensor) -> Tensor:
         return rms_norm(x, weight, self.config.rms_norm_eps)
 
-    def attention(self, layer: dict[str, Tensor], x: Tensor, rope: tuple[Tensor, Tensor]) -> Tensor:
+    def attention(
+        self,
+        layer: dict[str, Tensor],
+        x: Tensor,
+        rope: tuple[Tensor, Tensor],
+        mask: Tensor,
+        store=None,
+    ) -> Tensor:
         """Let each token gather information from itself and the tokens before it."""
         c = self.config
         B, T, _ = x.shape
@@ -111,14 +141,16 @@ class Qwen3:
         k = self.norm(heads("k_proj"), layer["self_attn.k_norm"]).transpose(1, 2)
         v = heads("v_proj").transpose(1, 2)
         q, k = rotate(q, *rope), rotate(k, *rope)
+        if store:
+            k, v = store(k, v)  # now includes the earlier tokens
 
         # Grouped-query attention: several query heads share one key and value head, which makes
-        # the cache smaller. Repeat the shared heads so each query head has a partner.
+        # the cache smaller. Line the sharing heads' queries up as extra rows, since repeating the
+        # keys and values instead would copy the whole cache at every step.
         share = c.num_attention_heads // c.num_key_value_heads
-        k = k.repeat_interleave(share, dim=1)
-        v = v.repeat_interleave(share, dim=1)
-
-        out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+        q = q.reshape(B, c.num_key_value_heads, share * T, c.head_dim)
+        out = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
+        out = out.view(B, c.num_attention_heads, T, c.head_dim)
         return F.linear(out.transpose(1, 2).reshape(B, T, -1), layer["self_attn.o_proj"])
 
     def feed_forward(self, layer: dict[str, Tensor], x: Tensor) -> Tensor:

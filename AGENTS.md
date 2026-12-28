@@ -27,7 +27,8 @@ memory trade off as they do.
 uv sync
 uv run python -m scripts.download_model
 uv run python -m scripts.save_reference
-uv run pytest                     # everything
+uv run pytest                     # everything but the slow tests
+uv run pytest -m weights          # the real model, slow tests included: minutes
 uv run pytest -m "not weights"    # tiny model only, seconds
 uv run ruff check . && uv run ruff format .
 ```

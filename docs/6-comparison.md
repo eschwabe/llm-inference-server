@@ -61,7 +61,8 @@ spend time on something other than memory. These benchmarks don't show which ope
 ### 16 equal requests: batching doesn't widen the gap
 
 This was the surprise. The gap got slightly smaller. The likely reason is that a bigger batch gives
-the GPU more work per step, so the fixed cost of a step matters less. A decode step takes 16.9 ms here and 13.0 ms there.
+the GPU more work per step, so the fixed cost of a step matters less. A decode step takes 16.9 ms here
+and 13.0 ms there.
 
 This server took 0.9 s longer in total. About 0.65 s of that is decode. The other 0.25 s is prefill:
 it reads prompts one by one, and vllm-metal reads several in one step.

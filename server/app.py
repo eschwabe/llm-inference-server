@@ -30,7 +30,7 @@ class CompletionBody(BaseModel):
     max_tokens: int = Field(16, ge=1)
     temperature: float = Field(1.0, ge=0)
     top_p: float = Field(1.0, gt=0, le=1)
-    seed: int | None = None
+    seed: int | None = Field(None, ge=-(2**63), lt=2**64)  # what PyTorch accepts
     stream: bool = False
     stream_options: StreamOptions = StreamOptions()
     ignore_eos: bool = False

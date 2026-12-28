@@ -3,6 +3,9 @@
 import torch
 from torch import Tensor
 
+# Below this, dividing by the temperature could overflow, and the likeliest token wins anyway.
+COLDEST = 1e-5
+
 
 def greedy(logits: Tensor) -> Tensor:
     """The highest-scoring token for each row of [B, vocab]."""
@@ -17,7 +20,9 @@ def sample(
     if top_p < 1:
         ordered, order = probs.sort(dim=-1, descending=True)
         # Drop a token if the likelier ones already reach top_p. The first always stays.
-        ordered[ordered.cumsum(-1) - ordered >= top_p] = 0
+        drop = ordered.cumsum(-1) - ordered >= top_p
+        drop[:, 0] = False
+        ordered[drop] = 0
         probs = torch.zeros_like(probs).scatter(-1, order, ordered)
     return torch.multinomial(probs, 1, generator=generator)[:, 0]
 
@@ -27,7 +32,9 @@ def choose(logits: Tensor, requests: list) -> list[int]:
 
     A row whose request is None or finished gets a token too, but nobody will use it.
     """
-    random = [i for i, r in enumerate(requests) if r and not r.finished and r.temperature > 0]
+    random = [
+        i for i, r in enumerate(requests) if r and not r.finished and r.temperature >= COLDEST
+    ]
     if random:
         # Every copy off the GPU waits for it, so move the batch once. Sampling on the CPU in
         # 32 bits also makes a seed give the same tokens on every device.

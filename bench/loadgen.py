@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import json
 import time
+from collections.abc import AsyncIterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -32,6 +33,16 @@ class Timing:
         return np.diff(self.arrivals).tolist()
 
 
+async def lines(response: httpx.Response) -> AsyncIterator[str]:
+    """Split on newlines only. httpx's own version also splits on rarer line breaks, such as
+    U+2028, which a server may send unescaped inside the JSON."""
+    rest = b""
+    async for data in response.aiter_bytes():
+        *whole, rest = (rest + data).split(b"\n")
+        for line in whole:
+            yield line.decode().rstrip("\r")
+
+
 async def send(client: httpx.AsyncClient, model: str, job: Job) -> Timing:
     body = {
         "model": model,
@@ -47,7 +58,7 @@ async def send(client: httpx.AsyncClient, model: str, job: Job) -> Timing:
     async with client.stream("POST", "/v1/completions", json=body) as response:
         if response.status_code != 200:
             raise RuntimeError(f"HTTP {response.status_code}: {(await response.aread()).decode()}")
-        async for line in response.aiter_lines():
+        async for line in lines(response):
             if not line.startswith("data: ") or line == "data: [DONE]":
                 continue
             arrived = time.perf_counter()

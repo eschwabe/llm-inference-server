@@ -12,7 +12,8 @@ def draw(count=4000, **options):
 
 
 def test_zero_temperature_is_greedy():
-    assert sample(LOGITS, 0).tolist() == greedy(LOGITS).tolist() == [0]
+    for temperature in (0, 1e-39, 1e-6):
+        assert sample(LOGITS, temperature).tolist() == greedy(LOGITS).tolist() == [0]
 
 
 def test_sampling_follows_the_probabilities():
@@ -26,4 +27,5 @@ def test_top_p_keeps_the_token_that_crosses_the_line():
 
 
 def test_tiny_top_p_still_picks_a_token():
-    assert draw(temperature=1, top_p=0.01).tolist() == [1, 0, 0, 0]
+    for top_p in (0.01, 1e-50, 0):
+        assert draw(temperature=1, top_p=top_p).tolist() == [1, 0, 0, 0]

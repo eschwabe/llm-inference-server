@@ -16,9 +16,10 @@ Two numbers do most of the work:
 **Question:** Which layer type takes most of the time for a 512-token prompt: attention,
 feed-forward, normalization or the output layer? What share?
 
-**Suggested starting point:** Feed-forward, about half. Each layer's feed-forward weights hold 9.4M
-values against 4.7M for attention, so it does about twice the multiplication. Attention also
-compares every token with every other, but at 512 tokens that adds little.
+**Suggested starting point:** Feed-forward, about 45%. Across the 28 layers, feed-forward weights hold
+264M values and attention weights 176M. The output layer holds 156M, and this benchmark scores every
+token with it. If time follows multiplication, that splits 44%, 30% and 26%. Attention also compares
+every token with every other, but at 512 tokens that adds little.
 
 **Prediction:** As suggested above.
 

@@ -19,12 +19,14 @@ class Scheduler:
     """What every scheduling policy shares: a first come, first served queue."""
 
     def __init__(self, model: Qwen3, max_length: int, batch: int = 1):
+        if batch < 1:
+            raise ValueError("a batch needs room for at least one request")
         self.model = model
         self.max_length = max_length
         self.batch = batch
-        # Decode work so far: `steps` run, `rows` computed over all steps, and `useful` rows that
-        # gave a token somebody was waiting for.
-        self.stats = Counter(steps=0, rows=0, useful=0)
+        # Decode work so far: `steps` run, `slots` those steps had room for, `rows` computed, and
+        # `useful` rows that gave a token somebody was waiting for.
+        self.stats = Counter(steps=0, slots=0, rows=0, useful=0)
         self.waiting: deque[Request] = deque()
 
     def check(self, request: Request) -> None:
@@ -45,6 +47,9 @@ class Scheduler:
     def running(self) -> list[Request]:
         """Requests that have left the queue and aren't finished."""
         raise NotImplementedError
+
+    def count_decode(self, rows: int, useful: int) -> None:
+        self.stats.update(steps=1, slots=self.batch, rows=rows, useful=useful)
 
     def drop_cancelled(self) -> None:
         """Finish cancelled requests. A running one still holds its place, for `step` to free."""
@@ -82,7 +87,7 @@ class SerialScheduler(Scheduler):
 
         request = self.current
         if request.output:
-            self.stats.update(steps=1, rows=1, useful=1)
+            self.count_decode(1, 1)
         new = request.output[-1:] or request.prompt
         logits = self.model(
             torch.tensor([new], device=self.model.device), self.cache, last_only=True
@@ -110,14 +115,13 @@ class StaticScheduler(Scheduler):
         self.drop_cancelled()
         running = self.running()
         if running:
-            self.stats.update(steps=1, rows=len(self.group), useful=len(running))
+            self.count_decode(len(self.group), len(running))
             tokens = torch.tensor([r.output[-1:] for r in self.group], device=self.model.device)
         else:
             self.group, self.cache = [], None
             if not self.waiting:
                 return False
-            count = min(self.batch, len(self.waiting))
-            self.group = [self.waiting.popleft() for _ in range(count)]
+            self.group = self.next_group()
             tokens, padding = pad([r.prompt for r in self.group], self.model.device)
             capacity = tokens.shape[1] + max(r.max_tokens for r in self.group) - 1
             self.cache = PaddedCache(self.model, padding, capacity)
@@ -128,17 +132,35 @@ class StaticScheduler(Scheduler):
                 request.receive(token)
         return True
 
+    def next_group(self) -> list[Request]:
+        """The next requests in line, as long as the group fits in max_length.
+
+        Every row is as long as the longest prompt plus the longest output, which can come from
+        different requests, so a group can need more room than any one of its members.
+        """
+        group: list[Request] = []
+        prompt = output = 0
+        while self.waiting and len(group) < self.batch:
+            prompt = max(prompt, len(self.waiting[0].prompt))
+            output = max(output, self.waiting[0].max_tokens)
+            if prompt + output - 1 > self.max_length:
+                break
+            group.append(self.waiting.popleft())
+        return group
+
 
 class ContinuousScheduler(Scheduler):
     """Requests take a free slot as soon as there is one, and give it back as soon as they finish.
 
-    A waiting request goes first: its whole prompt runs in one step, while everyone else pauses.
+    A prompt runs in one step, while everyone else pauses. Prompts and decode steps take turns, so
+    a stream of new arrivals slows the active requests but can't stop them.
     """
 
     def __init__(self, model: Qwen3, max_length: int, batch: int):
         super().__init__(model, max_length, batch)
         self.cache = SlotCache(model, batch, max_length)
         self.slots: dict[int, Request] = {}
+        self.just_prefilled = False
 
     def running(self) -> list[Request]:
         return [r for r in self.slots.values() if not r.finished]
@@ -149,7 +171,9 @@ class ContinuousScheduler(Scheduler):
             del self.slots[slot]
             self.cache.release(slot)
 
-        if self.waiting and self.cache.free:
+        turn = not (self.just_prefilled and self.slots)
+        self.just_prefilled = bool(self.waiting and self.cache.free and turn)
+        if self.just_prefilled:
             self.prefill(self.waiting.popleft())
         elif self.slots:
             self.decode()
@@ -168,7 +192,7 @@ class ContinuousScheduler(Scheduler):
         view = self.cache.many(list(self.slots))
         # Free slots below the last one in use are computed as well, and ignored.
         rows = [self.slots.get(slot) for slot in range(view.last)]
-        self.stats.update(steps=1, rows=len(rows), useful=len(self.slots))
+        self.count_decode(len(rows), len(self.slots))
         newest = [[r.output[-1] if r else 0] for r in rows]
         logits = self.model(torch.tensor(newest, device=self.model.device), view, last_only=True)
         for request, token in zip(rows, choose(logits[:, -1], rows), strict=True):

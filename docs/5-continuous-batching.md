@@ -12,6 +12,9 @@ engine loop does one thing per step:
 2. If someone is waiting and a slot is free, run that request's whole prompt.
 3. Otherwise, make one token for every request that has a slot.
 
+Steps 2 and 3 take turns when both have work, so a steady stream of new prompts slows the active
+requests but can't stop them.
+
 Rows of different lengths can share a step because each row has its own position and its own mask.
 Nothing is padded: a row's tokens start at column 0 of its slot, and the mask hides what lies beyond
 its length, including anything the slot's last owner left there.
@@ -36,4 +39,4 @@ packed at the front, so decode reads a plain slice of memory instead of copying 
 ## Results
 
 Not measured yet. Run `python -m bench.loadgen mixed` against `--scheduler static` and
-`--scheduler continuous`, then `python -m bench.loadgen interruption`.
+`--scheduler continuous`. The `interruption` workload needs `--max-length 4352`.

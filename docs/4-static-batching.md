@@ -23,7 +23,8 @@ A batch is a rectangle, and prompts have different lengths, so `core/batch.py` p
 ## What it wastes
 
 - **Finished rows.** A request that wants 16 tokens, grouped with one that wants 512, leaves its row
-  idle for 496 steps. The server counts this at `/stats`: idle share = 1 − `useful` ÷ `rows`.
+  idle for 496 steps. The server counts this at `/stats`: idle share = 1 − `useful` ÷ `slots`,
+  which also counts places that were never filled.
 - **Padding.** Short prompts are padded to the longest in the group, and that work is thrown away.
 - **Waiting.** A request that arrives just after a group starts waits for the whole group.
 

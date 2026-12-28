@@ -82,7 +82,24 @@ def test_static_batching_wastes_finished_rows(tiny_model):
         scheduler.submit(Request([1], tokens))
     run(scheduler)
     # Prefill gives the first token, then the longest request needs 8 more steps of 4 rows.
-    assert scheduler.stats == {"steps": 8, "rows": 32, "useful": 0 + 4 + 4 + 8}
+    assert scheduler.stats == {"steps": 8, "slots": 32, "rows": 32, "useful": 0 + 4 + 4 + 8}
+
+
+def test_a_static_group_stays_within_max_length(tiny_model):
+    scheduler = StaticScheduler(tiny_model, 100, 4)
+    requests = [Request([1] * 99, 2), Request([1], 100), Request([1], 3)]
+    for request in requests:
+        scheduler.submit(request)
+    scheduler.step()
+    assert scheduler.group == requests[:1]
+    run(scheduler)
+    assert [len(r.output) for r in requests] == [2, 100, 3]
+
+
+@pytest.mark.parametrize("policy", BATCHED)
+def test_a_batch_of_zero_is_refused(tiny_model, policy):
+    with pytest.raises(ValueError):
+        policy(tiny_model, 100, 0)
 
 
 def test_a_new_request_joins_a_running_batch(tiny_model):
@@ -94,7 +111,19 @@ def test_a_new_request_joins_a_running_batch(tiny_model):
     scheduler.submit(second)
     run(scheduler)
     # The late one arrived after 10 tokens and was done before the early one.
-    assert scheduler.stats == {"steps": 29, "rows": 25 + 2 * 4, "useful": 29 + 4}
+    assert scheduler.stats == {"steps": 29, "slots": 116, "rows": 25 + 2 * 4, "useful": 29 + 4}
+
+
+def test_new_arrivals_cannot_starve_a_running_request(tiny_model):
+    scheduler = ContinuousScheduler(tiny_model, 100, 4)
+    first = Request([1], 50)
+    scheduler.submit(first)
+    scheduler.step()
+    for _ in range(300):
+        scheduler.submit(Request([2], 1))
+    for _ in range(100):
+        scheduler.step()
+    assert first.finished
 
 
 @pytest.mark.parametrize("policy", [ContinuousScheduler])

@@ -3,7 +3,6 @@
 import torch
 from torch import Tensor
 
-
 # Below this, dividing by the temperature could overflow, and the likeliest token wins anyway.
 COLDEST = 1e-5
 

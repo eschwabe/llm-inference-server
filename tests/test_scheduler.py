@@ -234,10 +234,7 @@ def test_the_longest_unused_prefix_goes_first(tiny_model):
 def held(scheduler) -> list[int]:
     """The slots or pages that running requests hold."""
     if isinstance(scheduler.cache, PagedCache):
-        cache = scheduler.cache
-        used = {page for pages in cache.pages.values() for page in pages}
-        assert used.isdisjoint(cache.unused)
-        return [*used, *cache.unused]
+        return list({page for pages in scheduler.cache.pages.values() for page in pages})
     return list(scheduler.active)
 
 

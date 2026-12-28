@@ -5,8 +5,11 @@ sit and what they may look at, `store` adds one layer's keys and values and retu
 at, and `advance` counts the tokens once every layer has them.
 """
 
+import hashlib
 import heapq
 import itertools
+from array import array
+from collections import OrderedDict
 
 import torch
 from torch import Tensor
@@ -20,8 +23,13 @@ from core.request import Request
 ROUND = 64
 
 
+def pages_for(tokens: int) -> int:
+    """How many blocks of ROUND tokens it takes to hold this many."""
+    return -(-tokens // ROUND)
+
+
 def read_width(tokens: int, capacity: int) -> int:
-    return min(-(-tokens // ROUND) * ROUND, capacity)
+    return min(pages_for(tokens) * ROUND, capacity)
 
 
 def allocate(model: Qwen3, rows: int, capacity: int) -> Tensor:
@@ -113,7 +121,7 @@ class SlotView:
             raise ValueError(f"{end} tokens don't fit in a slot of {cache.capacity}")
         self.width = read_width(end, cache.capacity)
         starts = torch.tensor([cache.lengths[slot] for slot in self.rows], device=device)
-        self.index = torch.tensor(self.rows, device=device)[:, None]
+        self.index = torch.arange(len(self.rows), device=device)[:, None] + self.rows.start
         # An idle row writes too, just past its own end, where its next real token will go.
         self.places = starts[:, None] + torch.arange(tokens, device=device)
         return self.places, look_back(self.places, self.width)
@@ -128,6 +136,22 @@ class SlotView:
     def advance(self, tokens: int) -> None:
         for slot in self.active:
             self.cache.lengths[slot] += tokens
+
+
+def page_names(request: Request) -> list[bytes]:
+    """A name for the prompt up to the end of each of its full pages.
+
+    Each name also covers everything before its page, because the same tokens give different keys
+    and values after a different start. The names are kept on the request, because one that waits
+    is asked for them at every step.
+    """
+    if request.page_names is None:
+        request.page_names, name = [], b""
+        for end in range(ROUND, len(request.prompt) + 1, ROUND):
+            page = array("q", request.prompt[end - ROUND : end]).tobytes()
+            name = hashlib.sha256(name + page).digest()
+            request.page_names.append(name)
+    return request.page_names
 
 
 class PagedCache:
@@ -147,7 +171,8 @@ class PagedCache:
         self.capacity = pages * ROUND
         self.keys = allocate(model, pages, ROUND)
         self.values = allocate(model, pages, ROUND)
-        self.free = list(range(pages))
+        # Pages without a user, the first to give up first: empty ones, then the longest unused.
+        self.free = OrderedDict.fromkeys(range(pages))
         self.pages: dict[int, list[int]] = {}  # by owner
         self.lengths: dict[int, int] = {}
         self.names = itertools.count()
@@ -156,7 +181,6 @@ class PagedCache:
         self.users = [0] * pages
         self.known: dict[bytes, int] = {}  # which page holds a prefix's last tokens
         self.prefix_of: dict[int, bytes] = {}  # the same, by page
-        self.unused: dict[int, None] = {}  # known pages without a user, longest unused first
         self.prefixes: dict[int, list[bytes]] = {}  # each owner's prompt, page by page
 
     def take(self, request: Request) -> int | None:
@@ -165,7 +189,7 @@ class PagedCache:
         Reserving up front means a request that has started can always finish. Real servers reserve
         less, fit more, and have to push a request out again when they guess wrong.
         """
-        prefixes = request.prefixes(ROUND) if self.share else []
+        prefixes = page_names(request) if self.share else []
         shared = []
         # The last token always runs, because its scores choose the first new one.
         for prefix in prefixes[: (len(request.prompt) - 1) // ROUND]:
@@ -173,12 +197,11 @@ class PagedCache:
                 break
             shared.append(self.known[prefix])
 
-        needed = -(-request.length // ROUND) - len(shared)
-        spare = len(self.unused) - sum(page in self.unused for page in shared)
-        if needed > len(self.free) + spare:
+        needed = pages_for(request.length) - len(shared)
+        if needed > len(self.free) - sum(page in self.free for page in shared):
             return None
         for page in shared:
-            self.unused.pop(page, None)
+            self.free.pop(page, None)
         pages = shared + [self.empty_page() for _ in range(needed)]
         for page in pages:
             self.users[page] += 1
@@ -189,12 +212,9 @@ class PagedCache:
         return owner
 
     def empty_page(self) -> int:
-        """A free page, or the one that has gone unused the longest."""
-        if self.free:
-            return self.free.pop()
-        page = next(iter(self.unused))
-        del self.unused[page]
-        del self.known[self.prefix_of.pop(page)]
+        page, _ = self.free.popitem(last=False)
+        if page in self.prefix_of:
+            del self.known[self.prefix_of.pop(page)]
         return page
 
     def release(self, owner: int) -> None:
@@ -203,10 +223,9 @@ class PagedCache:
         for page in reversed(self.pages.pop(owner)):
             self.users[page] -= 1
             if self.users[page] == 0:
-                if page in self.prefix_of:
-                    self.unused[page] = None
-                else:
-                    self.free.append(page)
+                self.free[page] = None
+                if page not in self.prefix_of:
+                    self.free.move_to_end(page, last=False)
         del self.lengths[owner], self.prefixes[owner]
 
     def advance(self, owner: int, tokens: int) -> None:
@@ -239,11 +258,12 @@ class PagedView:
         for owner, start in zip(self.rows, starts, strict=True):
             if start + tokens > len(cache.pages[owner]) * ROUND:
                 raise ValueError(f"{start + tokens} tokens don't fit in the pages reserved")
-        count = -(-(max(starts) + tokens) // ROUND)
+        count = pages_for(max(starts) + tokens)
         # Shorter rows are filled up with page 0, which their mask hides.
         table = [(cache.pages[owner][:count] + [0] * count)[:count] for owner in self.rows]
         self.table = torch.tensor(table, device=device)
         places = torch.tensor(starts, device=device)[:, None] + torch.arange(tokens, device=device)
+        self.heads = torch.arange(cache.keys.shape[2], device=device)[None, :, None]
         self.into = self.table.gather(1, places // ROUND), places % ROUND
         return places, look_back(places, count * ROUND)
 
@@ -253,8 +273,8 @@ class PagedView:
     def _store(self, pool: Tensor, new: Tensor) -> Tensor:
         page, offset = self.into
         pool[page, :, offset] = new.transpose(1, 2)
-        # [rows, pages, heads, ROUND, D] to [rows, heads, all tokens, D]
-        return pool[self.table].transpose(1, 2).flatten(2, 3)
+        # Copy straight into [rows, heads, pages, ROUND, D], so that joining a row's pages is free.
+        return pool[self.table[:, None], self.heads].flatten(2, 3)
 
     def advance(self, tokens: int) -> None:
         for owner in self.rows:

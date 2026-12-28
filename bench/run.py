@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
@@ -57,7 +58,10 @@ def measure(name: str, command: list[str], workload: str, runs: int) -> dict:
             timings = asyncio.run(send(url, build(workload)))
             result = summarize(timings)
             after = stats(url)
-            result |= {key: after[key] - before.get(key, 0) for key in after}
+            counts = {key: after[key] - before[key] for key in after}
+            if counts.get("slots"):
+                counts["idle_share"] = 1 - counts["useful"] / counts["slots"]
+            result |= counts
             result["peak_memory_bytes"] = peak_memory(pid)
         print(f"{result['tokens_per_second']:.0f} tokens/s")
         results.append(result)
@@ -84,7 +88,8 @@ LENGTH = {"single": 640, "queue8": 640, "uniform": 640, "mixed": 1536, "interrup
 
 
 def script(module: str) -> Callable[[int], None]:
-    return lambda runs: subprocess.run([sys.executable, "-m", module], check=True, cwd=ROOT)
+    command = [sys.executable, "-m", module, "--runs"]
+    return lambda runs: subprocess.run([*command, str(runs)], check=True, cwd=ROOT)
 
 
 def compare(name: str, cases: list[tuple[str, Callable[..., list[str]], str]]):
@@ -117,11 +122,10 @@ def print_table(rows: list[dict]) -> None:
         for key, scale, unit in columns.values():
             value = row.get(key)
             cells.append(f"{value['median'] * scale:.2f} {unit}".strip() if value else "-")
-        idle = 1 - row["useful"]["median"] / row["rows"]["median"] if row.get("rows") else 0
         print(
             f"{row['server']:22}{row['workload']:14}"
             + "".join(f"{cell:>12}" for cell in cells)
-            + (f"   idle rows {idle:.0%}" if row.get("rows") else "")
+            + (f"   {row['idle_share']['median']:.0%} of slots idle" if "idle_share" in row else "")
         )
     print()
 
@@ -130,51 +134,42 @@ def policy(name: str, *options: str) -> Callable[..., list[str]]:
     return lambda **limits: ours("--scheduler", name, *options, **limits)
 
 
-# Title in PREDICTIONS.md, then what to run.
-EXPERIMENTS: dict[str, tuple[str, Callable[[int], None]]] = {
-    "1": ("1. ", script("bench.layer_times")),
-    "2": ("2. ", script("bench.cache_growth")),
-    "3": (
+def compare_with_vllm(runs: int) -> None:
+    script("bench.step_times")(runs)
+    ours_and_theirs = [("continuous", policy("continuous")), ("vllm-metal", vllm_metal)]
+    workloads = ("single", "uniform", "mixed", "interruption")
+    compare("6-comparison", [(*each, load) for load in workloads for each in ours_and_theirs])(runs)
+
+
+@dataclass(frozen=True)
+class Experiment:
+    title: str  # how its heading in PREDICTIONS.md starts
+    result: str  # the file it writes last
+    run: Callable[[int], None]
+
+
+def served(title: str, result: str, *cases: tuple[str, Callable[..., list[str]], str]):
+    return Experiment(title, result, compare(result, list(cases)))
+
+
+EXPERIMENTS = {
+    "1": Experiment("1. ", "1-layer-times", script("bench.layer_times")),
+    "2": Experiment("2. ", "2-cache-growth", script("bench.cache_growth")),
+    "3": served(
         "3. ",
-        compare(
-            "3-one-at-a-time",
-            [("serial", policy("serial"), "queue8"), ("vllm-metal", vllm_metal, "queue8")],
-        ),
+        "3-one-at-a-time",
+        ("serial", policy("serial"), "queue8"),
+        ("vllm-metal", vllm_metal, "queue8"),
     ),
-    "4": ("4. ", compare("4-static-batching", [("static", policy("static"), "mixed")])),
-    "5": (
+    "4": served("4. ", "4-static-batching", ("static", policy("static"), "mixed")),
+    "5": served(
         "5. ",
-        compare(
-            "5-continuous-batching",
-            [
-                ("static", policy("static"), "mixed"),
-                ("continuous", policy("continuous"), "mixed"),
-                ("continuous", policy("continuous"), "interruption"),
-            ],
-        ),
+        "5-continuous-batching",
+        ("static", policy("static"), "mixed"),
+        ("continuous", policy("continuous"), "mixed"),
+        ("continuous", policy("continuous"), "interruption"),
     ),
-    "6": (
-        "6. ",
-        compare(
-            "6-comparison",
-            [
-                (name, command, workload)
-                for workload in ("single", "uniform", "mixed", "interruption")
-                for name, command in (
-                    ("continuous", policy("continuous")),
-                    ("vllm-metal", vllm_metal),
-                )
-            ],
-        ),
-    ),
-}
-FILES = {
-    "1": "1-layer-times",
-    "2": "2-cache-growth",
-    "3": "3-one-at-a-time",
-    "4": "4-static-batching",
-    "5": "5-continuous-batching",
-    "6": "6-comparison",
+    "6": Experiment("6. ", "6-comparison", compare_with_vllm),
 }
 
 
@@ -190,24 +185,25 @@ def main() -> None:
     chosen = list(EXPERIMENTS) if args.milestone == "all" else [args.milestone]
     failed = []
     for key in chosen:
-        title, experiment = EXPERIMENTS[key]
-        if not prediction(text, title):
-            message = f"{title.strip()} has no committed prediction in PREDICTIONS.md"
+        experiment = EXPERIMENTS[key]
+        title = experiment.title.strip()
+        if not prediction(text, experiment.title):
+            message = f"{title} has no committed prediction in PREDICTIONS.md"
             if args.milestone != "all":
                 sys.exit(f"{message}. Write it and commit it first.")
             print(f"Skipping: {message}.")
-        elif args.milestone == "all" and (RESULTS / f"{FILES[key]}.json").exists():
-            print(f"Skipping: {title.strip()} already has a result.")
+        elif args.milestone == "all" and (RESULTS / f"{experiment.result}.json").exists():
+            print(f"Skipping: {title} already has a result.")
         else:
-            print(f"Running {title.strip()}")
+            print(f"Running {title}")
             try:
-                experiment(args.runs)
+                experiment.run(args.runs)
             except (RuntimeError, httpx.HTTPError, OSError, subprocess.CalledProcessError) as error:
                 # One broken server shouldn't lose an evening of other results.
                 if args.milestone != "all":
                     raise
                 print(f"\nFailed: {error}\n")
-                failed.append(title.strip())
+                failed.append(title)
     if failed:
         sys.exit(f"These failed: {', '.join(failed)}")
 

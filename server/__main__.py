@@ -24,6 +24,8 @@ def main() -> None:
     parser.add_argument("--max-length", type=int, default=4608, help="prompt plus output tokens")
     parser.add_argument("--batch", type=int, default=16, help="most requests to run at once")
     args = parser.parse_args()
+    if args.batch < 1:
+        parser.error("--batch must be at least 1")
 
     path = model_dir()
     model = load_model(path, getattr(torch, args.dtype), args.device)

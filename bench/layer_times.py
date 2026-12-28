@@ -5,7 +5,8 @@ import statistics
 
 import torch
 
-from bench.common import best_device, load_model, now, save
+from bench.common import best_device, now, save
+from server.weights import load_model, model_dir
 
 PARTS = ["attention", "feed_forward", "norm", "logits"]
 
@@ -46,7 +47,7 @@ def main() -> None:
     args.add_argument("--runs", type=int, default=5)
     args = args.parse_args()
 
-    model = load_model(args.device, args.dtype)
+    model = load_model(model_dir(), getattr(torch, args.dtype), args.device)
     tokens = torch.randint(1000, 100_000, (1, args.tokens), device=args.device)
     measure(model, tokens, args.device)  # warm-up
     start = now(args.device)

@@ -30,7 +30,8 @@ Predictions are written in [PREDICTIONS.md](PREDICTIONS.md) before anything is m
 
 ## Benchmark machine
 
-Not recorded yet: chip, memory and macOS version.
+MacBook Pro (Mac16,5): M4 Max with a 32-core GPU, 36 GB of memory, macOS 27.3.1. Apple lists 410 GB/s
+of memory bandwidth for this chip.
 
 ## Run it
 

@@ -7,12 +7,12 @@ import uvicorn
 from tokenizers import Tokenizer
 
 from core.model import Config, Qwen3
-from core.scheduler import SerialScheduler
+from core.scheduler import SerialScheduler, StaticScheduler
 from server.app import create_app
 from server.engine import Engine
 from server.weights import REPO, load_config, load_end_tokens, load_weights, model_dir
 
-SCHEDULERS = {"serial": SerialScheduler}
+SCHEDULERS = {"serial": SerialScheduler, "static": StaticScheduler}
 
 
 def main() -> None:
@@ -23,12 +23,13 @@ def main() -> None:
     parser.add_argument("--dtype", default="bfloat16", choices=["bfloat16", "float16", "float32"])
     parser.add_argument("--scheduler", default="serial", choices=SCHEDULERS)
     parser.add_argument("--max-length", type=int, default=4608, help="prompt plus output tokens")
+    parser.add_argument("--batch", type=int, default=16, help="most requests to run at once")
     args = parser.parse_args()
 
     path = model_dir()
     weights = load_weights(path, getattr(torch, args.dtype), args.device)
     model = Qwen3(Config.from_dict(load_config(path)), weights)
-    engine = Engine(SCHEDULERS[args.scheduler](model, args.max_length))
+    engine = Engine(SCHEDULERS[args.scheduler](model, args.max_length, args.batch))
     tokenizer = Tokenizer.from_file(str(path / "tokenizer.json"))
     app = create_app(engine, tokenizer, REPO, load_end_tokens(path))
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")

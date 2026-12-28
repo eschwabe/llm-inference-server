@@ -94,22 +94,27 @@ class Qwen3:
     def __call__(self, tokens: Tensor, cache=None, last_only: bool = False) -> Tensor:
         """Token IDs [B, T] in, a score for every possible next token [B, T, vocab] out.
 
-        With a cache, `tokens` holds only the tokens it hasn't seen. `last_only` scores just the
-        last position, which is all that generation needs.
+        With a cache, `tokens` holds only the tokens it hasn't seen, and the cache says where they
+        sit and what they may look at. `last_only` scores just the last position, which is all that
+        generation needs.
         """
         c = self.config
-        start = cache.length if cache else 0
-        positions = torch.arange(start, start + tokens.shape[1], device=tokens.device)[None]
+        T = tokens.shape[1]
+        if cache:
+            positions, mask = cache.positions(T), cache.mask(T)
+        else:
+            positions = torch.arange(T, device=tokens.device)[None]
+            mask = causal_mask(T, T, tokens.device)
         cos, sin = rope_table(positions, c.head_dim, c.rope_theta)
         rope = cos.to(self.dtype), sin.to(self.dtype)
 
         x = F.embedding(tokens, self.embedding)
         for i, layer in enumerate(self.layers):
             store = partial(cache.store, i) if cache else None
-            x = x + self.attention(layer, self.norm(x, layer["input_layernorm"]), rope, store)
+            x = x + self.attention(layer, self.norm(x, layer["input_layernorm"]), rope, mask, store)
             x = x + self.feed_forward(layer, self.norm(x, layer["post_attention_layernorm"]))
         if cache:
-            cache.advance(tokens.shape[1])
+            cache.advance(T)
         if last_only:
             x = x[:, -1:]
         return self.logits(self.norm(x, self.final_norm))
@@ -118,7 +123,12 @@ class Qwen3:
         return rms_norm(x, weight, self.config.rms_norm_eps)
 
     def attention(
-        self, layer: dict[str, Tensor], x: Tensor, rope: tuple[Tensor, Tensor], store=None
+        self,
+        layer: dict[str, Tensor],
+        x: Tensor,
+        rope: tuple[Tensor, Tensor],
+        mask: Tensor | None = None,
+        store=None,
     ) -> Tensor:
         """Let each token gather information from itself and the tokens before it."""
         c = self.config
@@ -140,9 +150,7 @@ class Qwen3:
         k = k.repeat_interleave(share, dim=1)
         v = v.repeat_interleave(share, dim=1)
 
-        out = F.scaled_dot_product_attention(
-            q, k, v, attn_mask=causal_mask(T, k.shape[2], x.device)
-        )
+        out = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
         return F.linear(out.transpose(1, 2).reshape(B, T, -1), layer["self_attn.o_proj"])
 
     def feed_forward(self, layer: dict[str, Tensor], x: Tensor) -> Tensor:

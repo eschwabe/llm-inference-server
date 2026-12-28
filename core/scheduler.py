@@ -4,10 +4,11 @@ A scheduler is used from one thread. `step` does one pass of the engine loop: re
 requests, admit waiting ones, run the model once, and hand each new token to its request.
 """
 
-from collections import deque
+from collections import Counter, deque
 
 import torch
 
+from core.batch import PaddedCache, pad
 from core.cache import KVCache
 from core.model import Qwen3
 from core.request import Request, State
@@ -17,9 +18,13 @@ from core.sampler import choose
 class Scheduler:
     """What every scheduling policy shares: a first come, first served queue."""
 
-    def __init__(self, model: Qwen3, max_length: int):
+    def __init__(self, model: Qwen3, max_length: int, batch: int = 1):
         self.model = model
         self.max_length = max_length
+        self.batch = batch
+        # Decode work so far: `steps` run, `rows` computed over all steps, and `useful` rows that
+        # gave a token somebody was waiting for.
+        self.stats = Counter(steps=0, rows=0, useful=0)
         self.waiting: deque[Request] = deque()
 
     def submit(self, request: Request) -> None:
@@ -74,9 +79,57 @@ class SerialScheduler(Scheduler):
             )
 
         request = self.current
+        if request.output:
+            self.stats.update(steps=1, rows=1, useful=1)
         new = request.output[-1:] or request.prompt
         logits = self.model(
             torch.tensor([new], device=self.model.device), self.cache, last_only=True
         )
         request.receive(choose(logits[:, -1], [request])[0])
+        return True
+
+
+class StaticScheduler(Scheduler):
+    """Take a group from the queue and run it until its longest request finishes.
+
+    Nobody can join until the whole group is done, and a finished request's row keeps being
+    computed for nothing. Milestone 5 fixes both.
+    """
+
+    def __init__(self, model: Qwen3, max_length: int, batch: int):
+        super().__init__(model, max_length, batch)
+        self.group: list[Request] = []
+        self.cache: PaddedCache | None = None
+        self.last: list[int] = []  # each row's newest token
+
+    def running(self) -> list[Request]:
+        return [r for r in self.group if not r.finished]
+
+    def step(self) -> bool:
+        self.drop_cancelled()
+        for request in self.running():
+            if request.cancelled:
+                request.finish("cancelled")
+        if self.group and not self.running():
+            self.group, self.cache = [], None
+
+        if self.group:
+            self.stats.update(steps=1, rows=len(self.group), useful=len(self.running()))
+            tokens = torch.tensor(self.last, device=self.model.device)[:, None]
+        elif self.waiting:
+            count = min(self.batch, len(self.waiting))
+            self.group = [self.waiting.popleft() for _ in range(count)]
+            for request in self.group:
+                request.state = State.PREFILLING
+            tokens, padding = pad([r.prompt for r in self.group], self.model.device)
+            capacity = tokens.shape[1] + max(r.max_tokens for r in self.group) - 1
+            self.cache = PaddedCache(self.model, padding, capacity)
+        else:
+            return False
+
+        logits = self.model(tokens, self.cache, last_only=True)
+        self.last = choose(logits[:, -1], self.group)
+        for request, token in zip(self.group, self.last, strict=True):
+            if not request.finished:
+                request.receive(token)
         return True

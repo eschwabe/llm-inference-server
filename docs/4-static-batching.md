@@ -35,5 +35,11 @@ and for the real one. The tests are in `tests/test_scheduler.py`.
 
 ## Results
 
-Not measured yet. Start the server with `--scheduler static`, run `python -m bench.loadgen mixed`,
-then read `/stats`.
+On the `mixed` workload, 57% of the slots sat idle, and the server made 363 tokens a second.
+
+The prediction was 45%, for groups that are always full. That part holds: 64 requests in four full
+groups would leave 44% idle. But the first group started with whoever had arrived, so the requests
+needed five groups. Waiting to fill a group would waste fewer slots and make the first requests wait
+longer.
+
+The queue shows the other cost. Half the requests waited more than 11.9 s for their first token.

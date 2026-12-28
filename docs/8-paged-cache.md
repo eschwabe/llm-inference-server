@@ -18,8 +18,8 @@ and redo its work later.
 
 ## The trade
 
-- **More requests fit.** The benchmark's mixed requests need about 800 tokens on average, against
-  slots of 1,536. The same memory should hold nearly twice as many.
+- **More requests fit.** The benchmark's mixed requests need about 870 tokens on average, against
+  slots of 1,536. The same memory should hold about 1.8 times as many.
 - **Every step copies.** Attention needs a request's keys and values side by side, so plain PyTorch
   copies all the pages in use together, in every layer, at every step. vllm-metal avoids this with a
   GPU kernel that reads the pages where they lie. That kernel is out of scope here, which makes this
@@ -37,5 +37,22 @@ More requests at once only helps if the GPU has compute to spare. If 16 rows alr
 
 ## Results
 
-Not measured yet. `python -m bench.run paged` compares 16 slots with the same memory in pages, first
-with 16 requests at once, which shows the cost of copying, then with up to 64.
+The `mixed` workload, with the same memory each time:
+
+| | 16 slots | Pages, 16 at once | Pages, up to 64 |
+|---|---|---|---|
+| Most requests at once | 16 | 16 | 27 |
+| Tokens per second | 554 | 429 | 460 |
+| First token, median | 3.8 s | 7.0 s | 2.2 s |
+| Gap between tokens, median | 20 ms | 31 ms | 42 ms |
+
+Pages fit 1.7 times as many requests, but plain PyTorch loses more to copying than it gains. With 27
+requests at once, half of them start within 2.2 s, and then everyone's text comes at half the speed.
+
+A bare decode step for 16 requests of 512 tokens takes 21.3 ms with pages and 16.3 ms with slots, or
+31% longer. The mixed workload suffers more, because its requests are longer and the copy is as wide
+as the longest one.
+
+**How the copy is written matters.** The first version used plain indexing, and the same step took
+53 ms. PyTorch's Apple GPU code for that looks up every 2-byte number separately. `index_select`
+copies whole runs, 8 bytes at a time, and brought it down to 21 ms.

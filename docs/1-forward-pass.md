@@ -43,6 +43,18 @@ a limit of 0.001. The test is `tests/test_model.py`.
 
 ## Results
 
-Not measured yet. `python -m bench.layer_times` runs once the prediction is committed. It waits for
-the GPU after every layer to time each one, which slows the pass down, so it also prints the time
-for an untouched pass.
+A 512-token prompt, on the benchmark Mac:
+
+| Part | Time | Share |
+|---|---|---|
+| Attention | 42.9 ms | 37% |
+| Feed-forward | 32.6 ms | 28% |
+| Normalization | 24.7 ms | 21% |
+| Output layer | 17.1 ms | 15% |
+
+`python -m bench.layer_times` waits for the GPU after every layer to time each one. That slows the
+pass from 78 to 117 ms, so read the shares as a rough guide.
+
+The prediction counted weights and put feed-forward first. Normalization is what it missed: it has
+almost no weights, yet takes a fifth of the time, because it runs over every value several times per
+layer, and in float32.

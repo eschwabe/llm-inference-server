@@ -1,0 +1,19 @@
+{
+  "machine": {
+    "chip": "Apple M4 Max",
+    "memory_bytes": "38654705664",
+    "os": "macOS-27.3.1-arm64-arm-64bit",
+    "torch": "2.16.0"
+  },
+  "device": "mps",
+  "dtype": "bfloat16",
+  "runs": 5,
+  "tokens": 512,
+  "seconds": {
+    "attention": 0.04285491798509611,
+    "feed_forward": 0.03263741898263106,
+    "norm": 0.02465471399045782,
+    "logits": 0.017098875003284775
+  },
+  "whole_pass_seconds": 0.07830079099949216
+}

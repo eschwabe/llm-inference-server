@@ -35,4 +35,14 @@ tests are in `tests/test_cache.py`.
 
 ## Results
 
-Not measured yet. `python -m bench.cache_growth` plots both curves once the prediction is committed.
+| Tokens so far | Without cache | With cache | Ratio |
+|---|---|---|---|
+| 64 | 17.7 ms | 6.7 ms | 2.6 |
+| 256 | 40.8 ms | 6.8 ms | 6.0 |
+| 512 | 70.8 ms | 6.9 ms | 10.3 |
+
+![Time per token, with and without the cache](../results/2-cache-growth.png)
+
+Without the cache, the time grows with the length of the text. With it, the time hardly changes. At
+6.9 ms a step, decoding runs at about 145 tokens a second, against a limit of 345 set by memory
+bandwidth.

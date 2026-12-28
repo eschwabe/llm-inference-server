@@ -23,7 +23,9 @@ every token with every other, but at 512 tokens that adds little.
 
 **Prediction:** As suggested above.
 
-**Result:** _not measured_
+**Result:** Wrong. Attention took the most, 37%, then feed-forward 28%, normalization 21% and the
+output layer 15%. Counting weights leaves out normalization, which has almost none. The shares come
+from timing each layer separately, which made the pass take 117 ms instead of 78.
 
 ## 2. KV cache
 
@@ -36,7 +38,8 @@ the cache it stays almost flat. Guess 5 to 15 times apart at 256 tokens.
 
 **Prediction:** As suggested above.
 
-**Result:** _not measured_
+**Result:** Right. 40.8 ms without the cache and 6.8 ms with it at 256 tokens, so 6.0 times apart.
+At 512 tokens it was 10.3 times. The cached time stayed flat, going from 6.7 to 6.9 ms.
 
 ## 3. Streaming server
 
@@ -49,7 +52,8 @@ comes to about 16.5 s.
 
 **Prediction:** As suggested above.
 
-**Result:** _not measured_
+**Result:** 6.7 s, so the guess was 2.5 times too high. The formula was right: with the measured
+0.066 s prefill and 6.9 ms per token it gives 6.7 s. The guessed speeds were too slow.
 
 ## 4. Static batching
 
@@ -61,7 +65,9 @@ are idle.
 
 **Prediction:** As suggested above.
 
-**Result:** _not measured_
+**Result:** 57%, more than predicted. The guess assumed every group is full. The first group started
+with whoever had arrived, which left five groups for 64 requests instead of four. With four full
+groups, the same requests would leave 44% idle.
 
 ## 5. Continuous batching
 
@@ -74,7 +80,8 @@ times. Expect less, perhaps 1.4 times, because each arrival's prefill stops ever
 
 **Prediction:** As suggested above.
 
-**Result:** _not measured_
+**Result:** Throughput rose 1.53 times, from 363 to 554 tokens a second, close to the guess. The
+freeze was 0.81 s, just under the predicted range.
 
 ## 6. Comparison with vllm-metal
 
@@ -86,7 +93,10 @@ scheduling.
 
 **Prediction:** As suggested above.
 
-**Result:** _not measured_
+**Result:** vllm-metal was 1.44 times faster for one request, close to the guess. At 16 equal
+requests it was only 1.38 times faster, so the prediction that batching widens the gap was wrong. It
+widened with uneven requests instead: 1.54 times on `mixed` and 2.25 times on `interruption`. [The
+note](docs/6-comparison.md) explains why.
 
 ## Stretch: chunked prefill
 
@@ -99,7 +109,9 @@ steps now sit between its chunks.
 
 **Prediction:** As suggested above.
 
-**Result:** _not measured_
+**Result:** The longest gap fell from 811 to 88 ms, 9 times shorter rather than 16. A chunk's gap
+also holds a decode step, and later chunks look back at more tokens. The long prompt's first token
+came later, as predicted: 0.96 s instead of 0.80 s.
 
 ## Stretch: paged KV cache
 
@@ -112,7 +124,10 @@ at each step, so expect decode to be 10% to 40% slower.
 
 **Prediction:** As suggested above.
 
-**Result:** _not measured_
+**Result:** 27 requests ran at once instead of 16, or 1.7 times as many, a little under the guess. A
+decode step for 16 requests took 31% longer, inside the predicted range, but on the mixed workload
+throughput fell 23% and the median gap between tokens grew 56%. These numbers come after a fix: the
+first version copied pages in a slow way, and its step took 3 times as long as with slots.
 
 ## Stretch: prefix caching
 
@@ -124,4 +139,4 @@ fixed cost of about one decode step. Guess 5 to 10 times faster rather than 17.
 
 **Prediction:** As suggested above.
 
-**Result:** _not measured_
+**Result:** 5.8 times faster, from 148 to 26 ms, inside the predicted range.

@@ -12,8 +12,9 @@ from core.scheduler import ContinuousScheduler, SerialScheduler, StaticScheduler
 from tests.prompts import PROMPTS
 
 
-def paged(model, max_length, batch, tokens=512, **options):
-    return ContinuousScheduler(model, max_length, batch, cache=PagedCache(model, tokens), **options)
+def paged(model, max_length, batch, tokens=512, share=False, **options):
+    cache = PagedCache(model, tokens, share)
+    return ContinuousScheduler(model, max_length, batch, cache=cache, **options)
 
 
 CONTINUOUS = [
@@ -21,6 +22,8 @@ CONTINUOUS = [
     partial(ContinuousScheduler, chunk=7),
     paged,
     partial(paged, chunk=7),
+    partial(paged, share=True),
+    partial(paged, chunk=7, share=True),
 ]
 BATCHED = [StaticScheduler, *CONTINUOUS]
 
@@ -130,6 +133,7 @@ def test_a_new_request_joins_a_running_batch(tiny_model):
         "rows": 25 + 2 * 4,
         "useful": 29 + 4,
         "peak_active": 2,
+        "reused_tokens": 0,
     }
 
 
@@ -174,10 +178,66 @@ def test_cancelling_a_half_read_prompt_frees_its_slot(tiny_model):
     assert second.output == list(generate(tiny_model, second.prompt, 5))
 
 
+@pytest.mark.parametrize("chunk", [None, 50])
+def test_shared_prefixes_skip_work_and_keep_the_answer(tiny_model, chunk):
+    rng = random.Random(3)
+    system = [rng.randrange(97) for _ in range(150)]  # two full pages and a bit
+    prompts = [system + [i] * 10 for i in range(5)]
+    prompts += [system[:128], system[:64] + [9] * 100, [8, *system]]
+    scheduler = paged(tiny_model, 256, 4, tokens=2048, share=True, chunk=chunk)
+    reused = []
+    for prompt in prompts:
+        before = scheduler.stats["reused_tokens"]
+        request = Request(prompt, 10)
+        scheduler.submit(request)
+        run(scheduler)
+        assert request.output == list(generate(tiny_model, prompt, 10))
+        reused.append(scheduler.stats["reused_tokens"] - before)
+    # Exactly two pages leaves one page to reuse, since the last token must run. A prompt that is
+    # merely shifted by one token shares nothing.
+    assert reused == [0, 128, 128, 128, 128, 64, 64, 0]
+
+
+def test_requests_running_together_share_pages(tiny_model):
+    scheduler = paged(tiny_model, 256, 4, tokens=512, share=True)
+    first, second = (Request([5] * 128 + [i], 40) for i in range(2))
+    scheduler.submit(first)
+    scheduler.step()
+    scheduler.submit(second)
+    scheduler.step()
+    scheduler.step()
+    one, two = scheduler.cache.pages.values()
+    assert one[:2] == two[:2]
+    assert set(one[2:]).isdisjoint(two[2:])
+    first.cancel()
+    run(scheduler)
+    assert second.output == list(generate(tiny_model, second.prompt, 40))
+
+
+def test_the_longest_unused_prefix_goes_first(tiny_model):
+    scheduler = paged(tiny_model, 192, 1, tokens=64 * 5, share=True)
+
+    def reuse(token):
+        before = scheduler.stats["reused_tokens"]
+        scheduler.submit(Request([token] * 100, 5))  # two pages, one of them full
+        run(scheduler)
+        return scheduler.stats["reused_tokens"] - before
+
+    assert [reuse(t) for t in (1, 2, 3, 4)] == [0, 0, 0, 0]
+    assert reuse(1) == 64  # five pages: four prefixes and one spare
+    scheduler.submit(Request([9] * 100, 5))
+    run(scheduler)
+    assert reuse(1) == 64
+    assert reuse(2) == 0
+
+
 def held(scheduler) -> list[int]:
     """The slots or pages that running requests hold."""
     if isinstance(scheduler.cache, PagedCache):
-        return [page for pages in scheduler.cache.pages.values() for page in pages]
+        cache = scheduler.cache
+        used = {page for pages in cache.pages.values() for page in pages}
+        assert used.isdisjoint(cache.unused)
+        return [*used, *cache.unused]
     return list(scheduler.active)
 
 
@@ -221,7 +281,7 @@ def test_a_thousand_random_requests_leak_nothing(tiny_model, policy):
         assert len(scheduler.running()) <= 8
         assert sorted([*scheduler.cache.free, *held(scheduler)]) == everything
     assert not scheduler.step()  # frees the last slots, and has nothing else to do
-    assert sorted(scheduler.cache.free) == everything
+    assert sorted([*scheduler.cache.free, *held(scheduler)]) == everything
     assert not any(scheduler.cache.lengths)
 
     reasons = [request.finish_reason for request in everyone]

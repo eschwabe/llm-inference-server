@@ -187,6 +187,7 @@ class ContinuousScheduler(Scheduler):
             self.filling = self.cache.take(self.waiting[0])
             if self.filling is not None:
                 self.active[self.filling] = self.waiting.popleft()
+                self.stats["reused_tokens"] += self.cache.lengths[self.filling]
                 self.stats["peak_active"] = max(self.stats["peak_active"], len(self.active))
 
         decoding = [place for place in self.active if place != self.filling]

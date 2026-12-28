@@ -37,17 +37,26 @@ def main() -> None:
         type=int,
         help="share one cache of this many tokens, in pages, instead of a fixed slot per request",
     )
+    parser.add_argument(
+        "--share-prefixes",
+        action="store_true",
+        help="reuse the cache of prompts that start the same way (needs --paged-tokens)",
+    )
     args = parser.parse_args()
     if args.batch < 1:
         parser.error("--batch must be at least 1")
     if args.scheduler != "continuous" and (args.chunk or args.paged_tokens):
         parser.error("--chunk and --paged-tokens need --scheduler continuous")
+    if args.share_prefixes and not args.paged_tokens:
+        parser.error("--share-prefixes needs --paged-tokens")
 
     path = model_dir()
     model = load_model(path, getattr(torch, args.dtype), args.device)
     options = {}
     if args.scheduler == "continuous":
-        paged = PagedCache(model, args.paged_tokens) if args.paged_tokens else None
+        paged = (
+            PagedCache(model, args.paged_tokens, args.share_prefixes) if args.paged_tokens else None
+        )
         options = {"chunk": args.chunk, "cache": paged}
     engine = Engine(SCHEDULERS[args.scheduler](model, args.max_length, args.batch, **options))
     tokenizer = Tokenizer.from_file(str(path / "tokenizer.json"))

@@ -136,9 +136,13 @@ class PagedCache:
     A request's pages can lie anywhere, so a step first copies them side by side. That copy is the
     price of the memory saved. Servers with their own GPU kernels, vllm-metal among them, avoid it
     by reading the pages where they lie.
+
+    With `share`, prompts that start the same way use the same pages for that part and skip
+    computing it. Only full pages are shared, and nobody writes to a full page, so no copy is
+    needed. A page nobody uses any more is kept until its room is needed.
     """
 
-    def __init__(self, model: Qwen3, tokens: int):
+    def __init__(self, model: Qwen3, tokens: int, share: bool = False):
         pages = tokens // ROUND
         self.capacity = pages * ROUND
         self.keys = allocate(model, pages, ROUND)
@@ -148,23 +152,73 @@ class PagedCache:
         self.lengths: dict[int, int] = {}
         self.names = itertools.count()
 
+        self.share = share
+        self.users = [0] * pages
+        self.known: dict[bytes, int] = {}  # which page holds a prefix's last tokens
+        self.prefix_of: dict[int, bytes] = {}  # the same, by page
+        self.unused: dict[int, None] = {}  # known pages without a user, longest unused first
+        self.prefixes: dict[int, list[bytes]] = {}  # each owner's prompt, page by page
+
     def take(self, request: Request) -> int | None:
         """Reserve every page a request can come to need. None means it has to wait.
 
         Reserving up front means a request that has started can always finish. Real servers reserve
         less, fit more, and have to push a request out again when they guess wrong.
         """
-        needed = -(-request.length // ROUND)
-        if needed > len(self.free):
+        prefixes = request.prefixes(ROUND) if self.share else []
+        shared = []
+        # The last token always runs, because its scores choose the first new one.
+        for prefix in prefixes[: (len(request.prompt) - 1) // ROUND]:
+            if prefix not in self.known:
+                break
+            shared.append(self.known[prefix])
+
+        needed = -(-request.length // ROUND) - len(shared)
+        spare = len(self.unused) - sum(page in self.unused for page in shared)
+        if needed > len(self.free) + spare:
             return None
+        for page in shared:
+            self.unused.pop(page, None)
+        pages = shared + [self.empty_page() for _ in range(needed)]
+        for page in pages:
+            self.users[page] += 1
         owner = next(self.names)
-        self.pages[owner] = [self.free.pop() for _ in range(needed)]
-        self.lengths[owner] = 0
+        self.pages[owner] = pages
+        self.prefixes[owner] = prefixes
+        self.lengths[owner] = len(shared) * ROUND
         return owner
 
+    def empty_page(self) -> int:
+        """A free page, or the one that has gone unused the longest."""
+        if self.free:
+            return self.free.pop()
+        page = next(iter(self.unused))
+        del self.unused[page]
+        del self.known[self.prefix_of.pop(page)]
+        return page
+
     def release(self, owner: int) -> None:
-        self.free += self.pages.pop(owner)
-        del self.lengths[owner]
+        # Last page first, so that a prefix is given up from its end. Without its start, the rest
+        # could never be found.
+        for page in reversed(self.pages.pop(owner)):
+            self.users[page] -= 1
+            if self.users[page] == 0:
+                if page in self.prefix_of:
+                    self.unused[page] = None
+                else:
+                    self.free.append(page)
+        del self.lengths[owner], self.prefixes[owner]
+
+    def advance(self, owner: int, tokens: int) -> None:
+        """Count new tokens, and let others share the prompt pages they filled."""
+        before = self.lengths[owner]
+        self.lengths[owner] = after = before + tokens
+        prefixes = self.prefixes[owner]
+        for i in range(before // ROUND, min(after // ROUND, len(prefixes))):
+            if prefixes[i] not in self.known:
+                page = self.pages[owner][i]
+                self.known[prefixes[i]] = page
+                self.prefix_of[page] = prefixes[i]
 
     def one(self, owner: int) -> "PagedView":
         return PagedView(self, [owner])
@@ -204,4 +258,4 @@ class PagedView:
 
     def advance(self, tokens: int) -> None:
         for owner in self.rows:
-            self.cache.lengths[owner] += tokens
+            self.cache.advance(owner, tokens)

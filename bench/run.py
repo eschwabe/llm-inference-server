@@ -237,6 +237,15 @@ EXPERIMENTS = {
         ("pages, up to 64", policy("continuous", *PAGED, batch=64), "mixed"),
         first=script("bench.step_times"),
     ),
+    "prefix": served(
+        "Stretch: prefix caching",
+        "9-prefix-caching",
+        ("pages", policy("continuous", *PAGED), "shared"),
+        ("shared prefixes", policy("continuous", *PAGED, "--share-prefixes"), "shared"),
+        # What it costs when there is nothing to share.
+        ("pages", policy("continuous", *PAGED), "mixed"),
+        ("shared prefixes", policy("continuous", *PAGED, "--share-prefixes"), "mixed"),
+    ),
 }
 
 

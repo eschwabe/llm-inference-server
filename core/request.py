@@ -1,5 +1,7 @@
 """One request: what it asks for, what it has been given, and why it ended."""
 
+import hashlib
+from array import array
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -21,6 +23,7 @@ class Request:
     finish_reason: str | None = None
     cancelled: bool = False
     generator: torch.Generator | None = None
+    _prefixes: list[bytes] | None = None  # kept, because a waiting request is asked at every step
 
     def __post_init__(self):
         if self.seed is not None:
@@ -34,6 +37,20 @@ class Request:
     @property
     def finished(self) -> bool:
         return self.finish_reason is not None
+
+    def prefixes(self, size: int) -> list[bytes]:
+        """A name for the prompt up to the end of each full page of `size` tokens.
+
+        Each name also covers everything before its page, because the same tokens give different
+        keys and values after a different start.
+        """
+        if self._prefixes is None:
+            self._prefixes, name = [], b""
+            for end in range(size, len(self.prompt) + 1, size):
+                page = array("q", self.prompt[end - size : end]).tobytes()
+                name = hashlib.sha256(name + page).digest()
+                self._prefixes.append(name)
+        return self._prefixes
 
     def cancel(self) -> None:
         """Ask the engine to drop this request before its next step. Safe from any thread."""

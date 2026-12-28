@@ -9,7 +9,7 @@ from collections import Counter, deque
 import torch
 
 from core.batch import PaddedCache, pad
-from core.cache import KVCache
+from core.cache import KVCache, SlotCache
 from core.model import Qwen3
 from core.request import Request
 from core.sampler import choose
@@ -147,3 +147,54 @@ class StaticScheduler(Scheduler):
                 break
             group.append(self.waiting.popleft())
         return group
+
+
+class ContinuousScheduler(Scheduler):
+    """Requests take a free slot as soon as there is one, and give it back as soon as they finish.
+
+    A prompt runs in one step, while everyone else pauses. Prompts and decode steps take turns, so
+    a stream of new arrivals slows the active requests but can't stop them.
+    """
+
+    def __init__(self, model: Qwen3, max_length: int, batch: int):
+        super().__init__(model, max_length, batch)
+        self.cache = SlotCache(model, batch, max_length)
+        self.slots: dict[int, Request] = {}
+        self.just_prefilled = False
+
+    def running(self) -> list[Request]:
+        return [r for r in self.slots.values() if not r.finished]
+
+    def step(self) -> bool:
+        self.drop_cancelled()
+        for slot in [slot for slot, request in self.slots.items() if request.finished]:
+            del self.slots[slot]
+            self.cache.release(slot)
+
+        turn = not (self.just_prefilled and self.slots)
+        self.just_prefilled = bool(self.waiting and self.cache.free and turn)
+        if self.just_prefilled:
+            self.prefill(self.waiting.popleft())
+        elif self.slots:
+            self.decode()
+        else:
+            return False
+        return True
+
+    def prefill(self, request: Request) -> None:
+        slot = self.cache.take()
+        self.slots[slot] = request
+        tokens = torch.tensor([request.prompt], device=self.model.device)
+        logits = self.model(tokens, self.cache.one(slot), last_only=True)
+        request.receive(choose(logits[:, -1], [request])[0])
+
+    def decode(self) -> None:
+        view = self.cache.many(list(self.slots))
+        # Free slots below the last one in use are computed as well, and ignored.
+        rows = [self.slots.get(slot) for slot in range(view.last)]
+        self.count_decode(len(rows), len(self.slots))
+        newest = [[r.output[-1] if r else 0] for r in rows]
+        logits = self.model(torch.tensor(newest, device=self.model.device), view, last_only=True)
+        for request, token in zip(rows, choose(logits[:, -1], rows), strict=True):
+            if request:
+                request.receive(token)

@@ -6,12 +6,16 @@ import torch
 import uvicorn
 from tokenizers import Tokenizer
 
-from core.scheduler import SerialScheduler, StaticScheduler
+from core.scheduler import ContinuousScheduler, SerialScheduler, StaticScheduler
 from server.app import create_app
 from server.engine import Engine
 from server.weights import REPO, best_device, load_end_tokens, load_model, model_dir
 
-SCHEDULERS = {"serial": SerialScheduler, "static": StaticScheduler}
+SCHEDULERS = {
+    "serial": SerialScheduler,
+    "static": StaticScheduler,
+    "continuous": ContinuousScheduler,
+}
 
 
 def main() -> None:
@@ -20,8 +24,9 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--device", default=best_device())
     parser.add_argument("--dtype", default="bfloat16", choices=["bfloat16", "float16", "float32"])
-    parser.add_argument("--scheduler", default="serial", choices=SCHEDULERS)
-    parser.add_argument("--max-length", type=int, default=4608, help="prompt plus output tokens")
+    parser.add_argument("--scheduler", default="continuous", choices=SCHEDULERS)
+    parser.add_argument("--max-length", type=int, default=2048, help="prompt plus output tokens")
+    # `continuous` reserves batch * max-length * 112 KiB at the start: 3.8 GB with these defaults.
     parser.add_argument("--batch", type=int, default=16, help="most requests to run at once")
     args = parser.parse_args()
     if args.batch < 1:

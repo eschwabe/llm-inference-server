@@ -40,3 +40,7 @@ uv run python -m server
 curl -N http://127.0.0.1:8000/v1/completions -H 'content-type: application/json' \
   -d '{"prompt": "The capital of France is", "max_tokens": 32, "stream": true}'
 ```
+
+The server reserves its cache when it starts: 3.8 GB for 16 requests of up to 2,048 tokens each, on
+top of 1.2 GB for the model. Lower `--batch` or `--max-length` on a smaller machine. A prompt plus its
+output can't be longer than `--max-length`.

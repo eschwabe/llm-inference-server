@@ -90,10 +90,10 @@ scheduling.
 
 ## Stretch: chunked prefill
 
-**Question:** With a 4,096-token prompt arriving mid-stream, what happens to p99 inter-token latency
-for the others, and to the long prompt's own time to first token?
+**Question:** With a 4,096-token prompt arriving mid-stream, what happens to the longest gap between
+tokens for the others, and to the long prompt's own time to first token?
 
-**Suggested starting point:** With 256-token chunks, the worst gap falls from one full prefill to
+**Suggested starting point:** With 256-token chunks, the longest gap falls from one full prefill to
 about one chunk, near 16 times shorter. The long prompt's first token comes later, since 16 decode
 steps now sit between its chunks.
 

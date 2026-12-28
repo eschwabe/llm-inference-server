@@ -58,11 +58,11 @@ def measure(name: str, command: Callable[..., list[str]], workload: str, runs: i
     milestones that share a row measure it once.
     """
     started = command(max_length=WORKLOADS[workload].max_length)
-    row = {"server": name, "workload": workload, "runs": runs, "command": started}
+    row = {"workload": workload, "runs": runs, "command": started}
     kept = RESULTS / "scratch" / f"row-{digest(row)}.json"
     if kept.exists():
         print(f"  {name}, {workload}: already measured")
-        return json.loads(kept.read_text())
+        return {"server": name, **json.loads(kept.read_text())}
     results = []
     for i in range(runs):
         print(f"  {name}, {workload}, run {i + 1} of {runs} ...", end=" ", flush=True)
@@ -76,7 +76,7 @@ def measure(name: str, command: Callable[..., list[str]], workload: str, runs: i
         if values:
             row[key] = {"median": statistics.median(values), "range": [min(values), max(values)]}
     kept.write_text(json.dumps(row))
-    return row
+    return {"server": name, **row}
 
 
 def digest(row: dict) -> str:
@@ -94,25 +94,22 @@ def one_run(command: list[str], workload: str, log: Path) -> dict:
         # The warm-up is the same workload with other prompts, because the first use of each
         # tensor shape is slow on the GPU.
         asyncio.run(send(url, build(workload, seed=1)))
-        before = stats(url)
+        httpx.post(f"{url}/stats/reset")  # other servers have neither this nor /stats
         result = summarize(asyncio.run(send(url, build(workload))))
-        counts = {
-            key: value if key.startswith("peak_") else value - before[key]
-            for key, value in stats(url).items()
-        }
+        counts = stats(url)
         if counts.get("slots"):
             counts["idle_share"] = 1 - counts["useful"] / counts["slots"]
         return result | counts | {"peak_memory_bytes": peak_memory(pid)}
 
 
 def stats(url: str) -> dict:
-    """Our server's decode counts. Other servers don't have them."""
+    """Our server's counts since the last reset. Other servers don't have them."""
     response = httpx.get(f"{url}/stats")
     return response.json() if response.status_code == 200 else {}
 
 
-def script(module: str) -> Callable[[int], None]:
-    command = [sys.executable, "-m", module, "--runs"]
+def script(module: str, *options: str) -> Callable[[int], None]:
+    command = [sys.executable, "-m", module, *options, "--runs"]
     return lambda runs: subprocess.run([*command, str(runs)], check=True, cwd=ROOT)
 
 
@@ -131,6 +128,7 @@ def print_table(rows: list[dict]) -> None:
     columns = {
         "first p50": ("first_token_p50", 1, "s"),
         "first p99": ("first_token_p99", 1, "s"),
+        "last sent": ("first_token_last_sent", 1, "s"),  # interruption's long prompt
         "gap p50": ("gap_p50", 1000, "ms"),
         "gap p99": ("gap_p99", 1000, "ms"),
         "gap max": ("gap_max", 1000, "ms"),
@@ -235,7 +233,7 @@ EXPERIMENTS = {
         ("16 slots", policy("continuous"), "mixed"),
         ("pages, 16 at once", policy("continuous", *PAGED), "mixed"),
         ("pages, up to 64", policy("continuous", *PAGED, batch=64), "mixed"),
-        first=script("bench.step_times"),
+        first=script("bench.step_times", "--paged"),
     ),
 }
 

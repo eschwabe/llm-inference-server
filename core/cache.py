@@ -20,8 +20,13 @@ from core.request import Request
 ROUND = 64
 
 
+def pages_for(tokens: int) -> int:
+    """How many blocks of ROUND tokens it takes to hold this many."""
+    return -(-tokens // ROUND)
+
+
 def read_width(tokens: int, capacity: int) -> int:
-    return min(-(-tokens // ROUND) * ROUND, capacity)
+    return min(pages_for(tokens) * ROUND, capacity)
 
 
 def allocate(model: Qwen3, rows: int, capacity: int) -> Tensor:
@@ -113,7 +118,7 @@ class SlotView:
             raise ValueError(f"{end} tokens don't fit in a slot of {cache.capacity}")
         self.width = read_width(end, cache.capacity)
         starts = torch.tensor([cache.lengths[slot] for slot in self.rows], device=device)
-        self.index = torch.tensor(self.rows, device=device)[:, None]
+        self.index = torch.arange(len(self.rows), device=device)[:, None] + self.rows.start
         # An idle row writes too, just past its own end, where its next real token will go.
         self.places = starts[:, None] + torch.arange(tokens, device=device)
         return self.places, look_back(self.places, self.width)
@@ -154,7 +159,7 @@ class PagedCache:
         Reserving up front means a request that has started can always finish. Real servers reserve
         less, fit more, and have to push a request out again when they guess wrong.
         """
-        needed = -(-request.length // ROUND)
+        needed = pages_for(request.length)
         if needed > len(self.free):
             return None
         owner = next(self.names)
@@ -185,11 +190,12 @@ class PagedView:
         for owner, start in zip(self.rows, starts, strict=True):
             if start + tokens > len(cache.pages[owner]) * ROUND:
                 raise ValueError(f"{start + tokens} tokens don't fit in the pages reserved")
-        count = -(-(max(starts) + tokens) // ROUND)
+        count = pages_for(max(starts) + tokens)
         # Shorter rows are filled up with page 0, which their mask hides.
         table = [(cache.pages[owner][:count] + [0] * count)[:count] for owner in self.rows]
         self.table = torch.tensor(table, device=device)
         places = torch.tensor(starts, device=device)[:, None] + torch.arange(tokens, device=device)
+        self.heads = torch.arange(cache.keys.shape[2], device=device)[None, :, None]
         self.into = self.table.gather(1, places // ROUND), places % ROUND
         return places, look_back(places, count * ROUND)
 
@@ -199,8 +205,8 @@ class PagedView:
     def _store(self, pool: Tensor, new: Tensor) -> Tensor:
         page, offset = self.into
         pool[page, :, offset] = new.transpose(1, 2)
-        # [rows, pages, heads, ROUND, D] to [rows, heads, all tokens, D]
-        return pool[self.table].transpose(1, 2).flatten(2, 3)
+        # Copy straight into [rows, heads, pages, ROUND, D], so that joining a row's pages is free.
+        return pool[self.table[:, None], self.heads].flatten(2, 3)
 
     def advance(self, tokens: int) -> None:
         for owner in self.rows:

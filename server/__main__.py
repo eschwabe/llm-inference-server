@@ -6,12 +6,12 @@ import torch
 import uvicorn
 from tokenizers import Tokenizer
 
-from core.scheduler import SerialScheduler
+from core.scheduler import SerialScheduler, StaticScheduler
 from server.app import create_app
 from server.engine import Engine
 from server.weights import REPO, best_device, load_end_tokens, load_model, model_dir
 
-SCHEDULERS = {"serial": SerialScheduler}
+SCHEDULERS = {"serial": SerialScheduler, "static": StaticScheduler}
 
 
 def main() -> None:
@@ -22,11 +22,14 @@ def main() -> None:
     parser.add_argument("--dtype", default="bfloat16", choices=["bfloat16", "float16", "float32"])
     parser.add_argument("--scheduler", default="serial", choices=SCHEDULERS)
     parser.add_argument("--max-length", type=int, default=4608, help="prompt plus output tokens")
+    parser.add_argument("--batch", type=int, default=16, help="most requests to run at once")
     args = parser.parse_args()
+    if args.batch < 1:
+        parser.error("--batch must be at least 1")
 
     path = model_dir()
     model = load_model(path, getattr(torch, args.dtype), args.device)
-    engine = Engine(SCHEDULERS[args.scheduler](model, args.max_length))
+    engine = Engine(SCHEDULERS[args.scheduler](model, args.max_length, args.batch))
     tokenizer = Tokenizer.from_file(str(path / "tokenizer.json"))
     app = create_app(engine, tokenizer, REPO, load_end_tokens(path))
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")

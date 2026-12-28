@@ -82,6 +82,11 @@ def create_app(engine: Engine, tokenizer: Tokenizer, name: str, end_tokens=()) -
     def health():
         return error(503, "the engine stopped") if engine.failed else {"status": "ok"}
 
+    @app.get("/stats")
+    def stats():
+        """Counts since the server started. See Scheduler.stats."""
+        return dict(engine.scheduler.stats)
+
     @app.get("/v1/models")
     def models():
         return {"object": "list", "data": [{"id": name, "object": "model"}]}

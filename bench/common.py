@@ -1,5 +1,6 @@
 """Shared by the benchmarks: the model on the right device, honest timers and result files."""
 
+import argparse
 import json
 import platform
 import subprocess
@@ -13,6 +14,15 @@ RESULTS = Path(__file__).parent.parent / "results"
 
 def best_device() -> str:
     return "mps" if torch.backends.mps.is_available() else "cpu"
+
+
+def arguments(description: str) -> argparse.ArgumentParser:
+    """The options every in-process benchmark has."""
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("--device", default=best_device())
+    parser.add_argument("--dtype", default="bfloat16")
+    parser.add_argument("--runs", type=int, default=5)
+    return parser
 
 
 def now(device: str) -> float:

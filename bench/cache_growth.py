@@ -3,7 +3,6 @@
 Run: python -m bench.cache_growth
 """
 
-import argparse
 import statistics
 
 import matplotlib
@@ -12,7 +11,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import torch
 
-from bench.common import RESULTS, best_device, now, save
+from bench.common import RESULTS, arguments, now, save
 from core.generate import generate, generate_uncached
 from server.weights import load_model, model_dir
 
@@ -28,12 +27,9 @@ def token_times(generator, device: str) -> list[float]:
 
 
 def main() -> None:
-    args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument("--device", default=best_device())
-    args.add_argument("--dtype", default="bfloat16")
+    args = arguments(__doc__)
     args.add_argument("--prompt", type=int, default=16)
     args.add_argument("--tokens", type=int, default=512)
-    args.add_argument("--runs", type=int, default=3)
     args = args.parse_args()
 
     model = load_model(model_dir(), getattr(torch, args.dtype), args.device)

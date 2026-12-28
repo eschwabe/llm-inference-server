@@ -97,6 +97,7 @@ def summarize(timings: list[Timing]) -> dict:
         "first_token_p50": float(np.percentile(first, 50)),
         "first_token_p99": float(np.percentile(first, 99)),
         "first_token_max": max(first),
+        "first_token_last_sent": first[-1],
         "gap_p50": float(np.percentile(gaps, 50)),
         "gap_p99": float(np.percentile(gaps, 99)),
         "gap_max": max(gaps),

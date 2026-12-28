@@ -84,8 +84,15 @@ def create_app(engine: Engine, tokenizer: Tokenizer, name: str, end_tokens=()) -
 
     @app.get("/stats")
     def stats():
-        """Counts since the server started. See Scheduler.stats."""
+        """Counts since the start or the last reset. See Scheduler.stats."""
         return dict(engine.scheduler.stats)
+
+    @app.post("/stats/reset")
+    def reset_stats():
+        counts = engine.scheduler.stats
+        for key in counts:
+            counts[key] = 0
+        return dict(counts)
 
     @app.get("/v1/models")
     def models():

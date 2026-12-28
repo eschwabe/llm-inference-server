@@ -12,8 +12,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import torch
 
-from bench.common import RESULTS, best_device, load_model, now, save
+from bench.common import RESULTS, best_device, now, save
 from core.generate import generate, generate_uncached
+from server.weights import load_model, model_dir
 
 
 def token_times(generator, device: str) -> list[float]:
@@ -35,7 +36,7 @@ def main() -> None:
     args.add_argument("--runs", type=int, default=3)
     args = args.parse_args()
 
-    model = load_model(args.device, args.dtype)
+    model = load_model(model_dir(), getattr(torch, args.dtype), args.device)
     prompt = torch.randint(1000, 100_000, (args.prompt,)).tolist()
     curves = {}
     for name, method in {"no cache": generate_uncached, "cache": generate}.items():

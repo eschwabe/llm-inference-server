@@ -135,14 +135,16 @@ class Qwen3:
             k, v = store(k, v)  # now includes every earlier token
 
         # Grouped-query attention: several query heads share one key and value head, which makes
-        # the cache smaller. Repeat the shared heads so each query head has a partner.
+        # the cache smaller. Line the sharing heads' queries up as extra rows, since repeating the
+        # keys and values instead would copy the whole cache at every step.
         share = c.num_attention_heads // c.num_key_value_heads
-        k = k.repeat_interleave(share, dim=1)
-        v = v.repeat_interleave(share, dim=1)
+        q = q.reshape(B, c.num_key_value_heads, share * T, c.head_dim)
+        mask = causal_mask(T, k.shape[2], x.device)
+        if mask is not None:
+            mask = mask.repeat(share, 1)
 
-        out = F.scaled_dot_product_attention(
-            q, k, v, attn_mask=causal_mask(T, k.shape[2], x.device)
-        )
+        out = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
+        out = out.view(B, c.num_attention_heads, T, c.head_dim)
         return F.linear(out.transpose(1, 2).reshape(B, T, -1), layer["self_attn.o_proj"])
 
     def feed_forward(self, layer: dict[str, Tensor], x: Tensor) -> Tensor:

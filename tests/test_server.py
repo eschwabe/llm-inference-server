@@ -8,7 +8,7 @@ import pytest
 import uvicorn
 from tokenizers import Tokenizer, models, pre_tokenizers
 
-from bench.loadgen import run, summarize
+from bench.loadgen import lines, run, summarize
 from bench.workloads import WORKLOADS, Job, build
 from core.generate import generate
 from core.scheduler import SerialScheduler
@@ -115,6 +115,7 @@ def test_a_seed_repeats_a_random_answer(server):
         {"prompt": [1], "max_tokens": 0},
         {"prompt": [1], "max_tokens": 5000},
         {"prompt": [1], "n": 2},
+        {"prompt": [1], "seed": 2**64},
         {"prompt": [1], "model": "other"},
     ],
 )
@@ -124,30 +125,45 @@ def test_bad_requests_are_refused(server, body):
 
 
 @pytest.mark.parametrize("stream", [True, False])
-def test_disconnecting_cancels_the_request(server, stream):
-    ask = {"prompt": [1], "max_tokens": 500, "temperature": 0, "stream": stream}
+def test_disconnecting_cancels_the_request(server, stream, monkeypatch):
+    seen = []
+    submit = server.engine.submit
+    monkeypatch.setattr(server.engine, "submit", lambda r: (seen.append(r), submit(r)))
     # Slow the model down, so the request can't finish before the client leaves.
     model = server.engine.scheduler.model
     original = model.feed_forward
-    model.feed_forward = lambda *args: (time.sleep(0.003), original(*args))[1]
-    try:
-        client = httpx.Client(base_url=server.url, timeout=0.3)
-        with pytest.raises(httpx.ReadTimeout):
-            if stream:
-                with client.stream("POST", "/v1/completions", json=ask) as response:
-                    next(response.iter_lines())
-                    request = server.engine.scheduler.current
-                    raise httpx.ReadTimeout("leave after the first token")
-            else:
+    monkeypatch.setattr(model, "feed_forward", lambda *a: (time.sleep(0.003), original(*a))[1])
+
+    ask = {"prompt": [1], "max_tokens": 500, "temperature": 0, "stream": stream}
+    with httpx.Client(base_url=server.url, timeout=0.3) as client:
+        if stream:
+            with client.stream("POST", "/v1/completions", json=ask) as response:
+                next(response.iter_lines())
+        else:
+            with pytest.raises(httpx.ReadTimeout):
                 client.post("/v1/completions", json=ask)
-        client.close()
-        request = request if stream else server.engine.scheduler.current
-        wait_for(lambda: request is None or request.finished, 5)
-        assert request.finish_reason == "cancelled"
-        assert len(request.output) < 500
-    finally:
-        del model.feed_forward
+    wait_for(lambda: seen[0].finished, 5)
+    assert seen[0].finish_reason == "cancelled"
+    assert len(seen[0].output) < 500
     assert server.complete(prompt=[1], max_tokens=1).status_code == 200
+
+
+@pytest.mark.parametrize("odd", [{"temperature": 1e-40}, {"temperature": 1, "top_p": 1e-50}])
+def test_extreme_sampling_does_not_stop_the_server(server, odd):
+    assert server.complete(prompt=[1], **odd).status_code == 200
+    assert server.client.get("/health").status_code == 200
+
+
+def test_load_generator_survives_unusual_line_breaks():
+    class Odd(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for part in ("data: a\u2028b\r\n\nda".encode(), b"ta: c\n"):
+                yield part
+
+    async def collect():
+        return [line async for line in lines(httpx.Response(200, stream=Odd()))]
+
+    assert asyncio.run(collect()) == ["data: a\u2028b", "", "data: c"]
 
 
 def test_a_crash_fails_requests_instead_of_hanging(tiny_model):

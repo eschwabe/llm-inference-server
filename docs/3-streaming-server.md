@@ -1,7 +1,8 @@
 # 3. Streaming server and load generator
 
-The server answers `POST /v1/completions` and streams tokens as they are made. It still works on one
-request at a time, which gives the later milestones something to beat.
+The server answers `POST /v1/completions` and streams tokens as they are made. The scheduler this
+milestone adds, `serial`, works on one request at a time, which gives later milestones something to
+beat.
 
 ## How it works
 
@@ -38,10 +39,11 @@ starts. Its first token is late because of other people's output, not because th
 
 ## Check
 
-- 20 tests in `tests/test_server.py` cover streaming, limits, disconnects and engine failure against
+- The tests in `tests/test_server.py` cover streaming, limits, disconnects and engine failure against
   a real server on a tiny model.
 - The other half, running the same load generator against vllm-metal, needs the Mac.
 
 ## Results
 
-Not measured yet. With the server running, use `python -m bench.loadgen queue8`.
+Not measured yet. Start the server with `--scheduler serial`, then run
+`python -m bench.loadgen queue8`.

@@ -33,9 +33,7 @@ def main() -> None:
     parser.add_argument("--device", default=best_device())
     parser.add_argument("--dtype", default="bfloat16", choices=["bfloat16", "float16", "float32"])
     parser.add_argument("--scheduler", default="continuous", choices=SCHEDULERS)
-    parser.add_argument(
-        "--max-length", type=positive, default=2048, help="prompt plus output tokens"
-    )
+    parser.add_argument("--max-length", type=positive, default=2048, help="prompt plus output")
     # `continuous` reserves batch * max-length * 112 KiB at the start: 3.8 GB with these defaults.
     parser.add_argument("--batch", type=positive, default=16, help="most requests to run at once")
     parser.add_argument(
@@ -46,15 +44,24 @@ def main() -> None:
         type=positive,
         help="share one cache of this many tokens, in pages, instead of a fixed slot per request",
     )
+    parser.add_argument(
+        "--share-prefixes",
+        action="store_true",
+        help="reuse the cache of prompts that start the same way (needs --paged-tokens)",
+    )
     args = parser.parse_args()
     if args.scheduler != "continuous" and (args.chunk or args.paged_tokens):
         parser.error("--chunk and --paged-tokens need --scheduler continuous")
+    if args.share_prefixes and not args.paged_tokens:
+        parser.error("--share-prefixes needs --paged-tokens")
 
     path = model_dir()
     model = load_model(path, getattr(torch, args.dtype), args.device)
     options = {}
     if args.scheduler == "continuous":
-        paged = PagedCache(model, args.paged_tokens) if args.paged_tokens else None
+        paged = (
+            PagedCache(model, args.paged_tokens, args.share_prefixes) if args.paged_tokens else None
+        )
         options = {"chunk": args.chunk, "cache": paged}
     engine = Engine(SCHEDULERS[args.scheduler](model, args.max_length, args.batch, **options))
     tokenizer = Tokenizer.from_file(str(path / "tokenizer.json"))

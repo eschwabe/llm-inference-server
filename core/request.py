@@ -21,6 +21,7 @@ class Request:
     finish_reason: str | None = None
     cancelled: bool = False
     generator: torch.Generator | None = None
+    page_names: list[bytes] | None = None  # filled in by a cache that shares prefixes
 
     def __post_init__(self):
         if self.seed is not None:

@@ -23,7 +23,7 @@ class Workload:
 
 
 def _prompt(rng: random.Random, length: int) -> list[int]:
-    # Random and unshared, so no server can win by reusing an earlier prompt. Special tokens
+    # Random, so no server can win by reusing an earlier prompt. Special tokens
     # start at 151,643.
     return [rng.randrange(1000, 150_000) for _ in range(length)]
 
@@ -62,11 +62,18 @@ def interruption(rng: random.Random) -> list[Job]:
     return [*short, Job(_prompt(rng, 4096), 256, after=32)]
 
 
+def shared(rng: random.Random) -> list[Job]:
+    """The same 1,024-token system prompt every time, then 64 tokens of the request's own."""
+    system = _prompt(rng, 1024)
+    return [Job(system + _prompt(rng, 64), 64, after=64) for _ in range(16)]
+
+
 WORKLOADS = {
     "single": Workload(single, 640),
     "uniform": Workload(uniform, 640),
     "mixed": Workload(mixed, 1536),
     "interruption": Workload(interruption, 4352),
+    "shared": Workload(shared, 1152),
     "queue8": Workload(queue8, 640),
 }
 

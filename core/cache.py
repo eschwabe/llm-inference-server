@@ -5,8 +5,11 @@ sit and what they may look at, `store` adds one layer's keys and values and retu
 at, and `advance` counts the tokens once every layer has them.
 """
 
+import hashlib
 import heapq
 import itertools
+from array import array
+from collections import OrderedDict
 
 import torch
 from torch import Tensor
@@ -135,23 +138,50 @@ class SlotView:
             self.cache.lengths[slot] += tokens
 
 
+def page_names(request: Request) -> list[bytes]:
+    """A name for the prompt up to the end of each of its full pages.
+
+    Each name also covers everything before its page, because the same tokens give different keys
+    and values after a different start. The names are kept on the request, because one that waits
+    is asked for them at every step.
+    """
+    if request.page_names is None:
+        request.page_names, name = [], b""
+        for end in range(ROUND, len(request.prompt) + 1, ROUND):
+            page = array("q", request.prompt[end - ROUND : end]).tobytes()
+            name = hashlib.sha256(name + page).digest()
+            request.page_names.append(name)
+    return request.page_names
+
+
 class PagedCache:
     """Memory split into small pages, which each request takes only as many of as it needs.
 
     A request's pages can lie anywhere, so a step first copies them side by side. That copy is the
     price of the memory saved. Servers with their own GPU kernels, vllm-metal among them, avoid it
     by reading the pages where they lie.
+
+    With `share`, prompts that start the same way use the same pages for that part and skip
+    computing it. Only full pages are shared, and nobody writes to a full page, so no copy is
+    needed. A page nobody uses any more is kept until its room is needed.
     """
 
-    def __init__(self, model: Qwen3, tokens: int):
+    def __init__(self, model: Qwen3, tokens: int, share: bool = False):
         pages = tokens // ROUND
         self.capacity = pages * ROUND
         self.keys = allocate(model, pages, ROUND)
         self.values = allocate(model, pages, ROUND)
-        self.free = list(range(pages))
+        # Pages without a user, the first to give up first: empty ones, then the longest unused.
+        self.free = OrderedDict.fromkeys(range(pages))
         self.pages: dict[int, list[int]] = {}  # by owner
         self.lengths: dict[int, int] = {}
         self.names = itertools.count()
+
+        self.share = share
+        self.users = [0] * pages
+        self.known: dict[bytes, int] = {}  # which page holds a prefix's last tokens
+        self.prefix_of: dict[int, bytes] = {}  # the same, by page
+        self.prefixes: dict[int, list[bytes]] = {}  # each owner's prompt, page by page
 
     def take(self, request: Request) -> int | None:
         """Reserve every page a request can come to need. None means it has to wait.
@@ -159,17 +189,55 @@ class PagedCache:
         Reserving up front means a request that has started can always finish. Real servers reserve
         less, fit more, and have to push a request out again when they guess wrong.
         """
-        needed = pages_for(request.length)
-        if needed > len(self.free):
+        prefixes = page_names(request) if self.share else []
+        shared = []
+        # The last token always runs, because its scores choose the first new one.
+        for prefix in prefixes[: (len(request.prompt) - 1) // ROUND]:
+            if prefix not in self.known:
+                break
+            shared.append(self.known[prefix])
+
+        needed = pages_for(request.length) - len(shared)
+        if needed > len(self.free) - sum(page in self.free for page in shared):
             return None
+        for page in shared:
+            self.free.pop(page, None)
+        pages = shared + [self.empty_page() for _ in range(needed)]
+        for page in pages:
+            self.users[page] += 1
         owner = next(self.names)
-        self.pages[owner] = [self.free.pop() for _ in range(needed)]
-        self.lengths[owner] = 0
+        self.pages[owner] = pages
+        self.prefixes[owner] = prefixes
+        self.lengths[owner] = len(shared) * ROUND
         return owner
 
+    def empty_page(self) -> int:
+        page, _ = self.free.popitem(last=False)
+        if page in self.prefix_of:
+            del self.known[self.prefix_of.pop(page)]
+        return page
+
     def release(self, owner: int) -> None:
-        self.free += self.pages.pop(owner)
-        del self.lengths[owner]
+        # Last page first, so that a prefix is given up from its end. Without its start, the rest
+        # could never be found.
+        for page in reversed(self.pages.pop(owner)):
+            self.users[page] -= 1
+            if self.users[page] == 0:
+                self.free[page] = None
+                if page not in self.prefix_of:
+                    self.free.move_to_end(page, last=False)
+        del self.lengths[owner], self.prefixes[owner]
+
+    def advance(self, owner: int, tokens: int) -> None:
+        """Count new tokens, and let others share the prompt pages they filled."""
+        before = self.lengths[owner]
+        self.lengths[owner] = after = before + tokens
+        prefixes = self.prefixes[owner]
+        for i in range(before // ROUND, min(after // ROUND, len(prefixes))):
+            if prefixes[i] not in self.known:
+                page = self.pages[owner][i]
+                self.known[prefixes[i]] = page
+                self.prefix_of[page] = prefixes[i]
 
     def one(self, owner: int) -> "PagedView":
         return PagedView(self, [owner])
@@ -210,4 +278,4 @@ class PagedView:
 
     def advance(self, tokens: int) -> None:
         for owner in self.rows:
-            self.cache.lengths[owner] += tokens
+            self.cache.advance(owner, tokens)

@@ -27,6 +27,7 @@ uv run pytest
 | 6 | Comparison and write-up | The speed gap to vllm-metal is explained with evidence |
 | Stretch | Chunked prefill | A long prompt no longer freezes the active streams |
 | Stretch | Paged KV cache | More requests fit in the same memory |
+| Stretch | Prefix caching | Prompts that start the same way skip the shared part |
 
 Predictions are written in [PREDICTIONS.md](PREDICTIONS.md) before anything is measured.
 

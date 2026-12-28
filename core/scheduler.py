@@ -173,7 +173,7 @@ class ContinuousScheduler(Scheduler):
         self.cache = cache or SlotCache(model, batch, max_length)
         if max_length > self.cache.capacity:
             raise ValueError(f"the cache holds {self.cache.capacity} tokens, not {max_length}")
-        self.stats.update(peak_active=0)
+        self.stats.update(peak_active=0, reused_tokens=0)
         self.active: dict[int, Request] = {}  # by the name the cache gave its place
         self.filling: int | None = None  # the place whose prompt is partly in the cache
         self.prompt_turn = True
@@ -188,6 +188,7 @@ class ContinuousScheduler(Scheduler):
             self.filling = self.cache.take(self.waiting[0])
             if self.filling is not None:
                 self.active[self.filling] = self.waiting.popleft()
+                self.stats["reused_tokens"] += self.cache.lengths[self.filling]
                 self.stats["peak_active"] = max(self.stats["peak_active"], len(self.active))
 
         decoding = [place for place in self.active if place != self.filling]

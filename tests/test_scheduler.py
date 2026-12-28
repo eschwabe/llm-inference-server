@@ -5,12 +5,23 @@ import pytest
 import torch
 
 from core.batch import PaddedCache, pad
+from core.cache import PagedCache
 from core.generate import generate
 from core.request import Request
 from core.scheduler import ContinuousScheduler, SerialScheduler, StaticScheduler
 from tests.prompts import PROMPTS
 
-CONTINUOUS = [ContinuousScheduler, partial(ContinuousScheduler, chunk=7)]
+
+def paged(model, max_length, batch, tokens=512, **options):
+    return ContinuousScheduler(model, max_length, batch, cache=PagedCache(model, tokens), **options)
+
+
+CONTINUOUS = [
+    ContinuousScheduler,
+    partial(ContinuousScheduler, chunk=7),
+    paged,
+    partial(paged, chunk=7),
+]
 BATCHED = [StaticScheduler, *CONTINUOUS]
 
 
@@ -113,7 +124,13 @@ def test_a_new_request_joins_a_running_batch(tiny_model):
     scheduler.submit(second)
     run(scheduler)
     # The late one arrived after 10 tokens and was done before the early one.
-    assert scheduler.stats == {"steps": 29, "slots": 116, "rows": 25 + 2 * 4, "useful": 29 + 4}
+    assert scheduler.stats == {
+        "steps": 29,
+        "slots": 116,
+        "rows": 25 + 2 * 4,
+        "useful": 29 + 4,
+        "peak_active": 2,
+    }
 
 
 def test_new_arrivals_cannot_starve_a_running_request(tiny_model):
@@ -157,10 +174,41 @@ def test_cancelling_a_half_read_prompt_frees_its_slot(tiny_model):
     assert second.output == list(generate(tiny_model, second.prompt, 5))
 
 
+def held(scheduler) -> list[int]:
+    """The slots or pages that running requests hold."""
+    if isinstance(scheduler.cache, PagedCache):
+        return [page for pages in scheduler.cache.pages.values() for page in pages]
+    return list(scheduler.active)
+
+
+def test_pages_fit_more_requests_in_the_same_memory(tiny_model):
+    def most_at_once(scheduler):
+        for _ in range(12):
+            scheduler.submit(Request([1] * 40, 20))  # 59 tokens: one page
+        run(scheduler)
+        return scheduler.stats["peak_active"]
+
+    assert most_at_once(ContinuousScheduler(tiny_model, 256, 2)) == 2
+    assert most_at_once(paged(tiny_model, 256, 16, tokens=512)) == 8
+
+
+def test_a_request_waits_until_enough_pages_are_free(tiny_model):
+    scheduler = paged(tiny_model, 256, 8, tokens=256)
+    requests = [Request([1] * 100, 20), Request([2] * 150, 50), Request([3], 5)]
+    for request in requests:
+        scheduler.submit(request)
+    run(scheduler)
+    for request in requests:
+        assert request.output == list(generate(tiny_model, request.prompt, request.max_tokens))
+    with pytest.raises(ValueError, match="holds 256"):
+        paged(tiny_model, 300, 8, tokens=256)
+
+
 @pytest.mark.parametrize("policy", CONTINUOUS)
 def test_a_thousand_random_requests_leak_nothing(tiny_model, policy):
     rng = random.Random(0)
     scheduler = policy(tiny_model, 100, 8)
+    everything = sorted(scheduler.cache.free)
     arriving = random_requests(1000, seed=2)
     everyone = list(arriving)
     while arriving or scheduler.running() or scheduler.waiting:
@@ -171,10 +219,10 @@ def test_a_thousand_random_requests_leak_nothing(tiny_model, policy):
             rng.choice(current).cancel()
         scheduler.step()
         assert len(scheduler.running()) <= 8
-        assert sorted([*scheduler.cache.free, *scheduler.slots]) == list(range(8))
+        assert sorted([*scheduler.cache.free, *held(scheduler)]) == everything
     assert not scheduler.step()  # frees the last slots, and has nothing else to do
-    assert sorted(scheduler.cache.free) == list(range(8))
-    assert scheduler.cache.lengths == [0] * 8
+    assert sorted(scheduler.cache.free) == everything
+    assert not any(scheduler.cache.lengths)
 
     reasons = [request.finish_reason for request in everyone]
     assert reasons.count("cancelled") > 50

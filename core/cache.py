@@ -6,11 +6,13 @@ at, and `advance` counts the tokens once every layer has them.
 """
 
 import heapq
+import itertools
 
 import torch
 from torch import Tensor
 
 from core.model import Qwen3, look_back
+from core.request import Request
 
 # Reads are rounded up to this many tokens, and the mask hides the rest. On Apple GPUs PyTorch
 # prepares each new tensor shape separately, so a read that grew by one token every step would pay
@@ -75,7 +77,10 @@ class SlotCache:
         self.lengths = [0] * slots
         self.free = list(range(slots))  # kept as a heap
 
-    def take(self) -> int:
+    def take(self, request: Request) -> int | None:
+        """Reserve room for a request. None means it has to wait."""
+        if not self.free:
+            return None
         # The lowest free slot, so the slots in use stay packed at the front and decode can run
         # on a plain slice instead of gathering scattered rows.
         return heapq.heappop(self.free)
@@ -88,18 +93,18 @@ class SlotCache:
 
     def one(self, slot: int) -> "SlotView":
         """A step that adds any number of tokens to one slot."""
-        return SlotView(self, slot, slot + 1, [slot])
+        return SlotView(self, range(slot, slot + 1), [slot])
 
     def many(self, slots: list[int]) -> "SlotView":
         """A step that adds one token to each of these slots. Its rows are slots 0 to the last."""
-        return SlotView(self, 0, max(slots) + 1, slots)
+        return SlotView(self, range(max(slots) + 1), slots)
 
 
 class SlotView:
-    """Rows `first` to `last` of a SlotCache for one model step. Only `active` slots advance."""
+    """Neighbouring slots, one a row, for one model step. Only `active` ones advance."""
 
-    def __init__(self, cache: SlotCache, first: int, last: int, active: list[int]):
-        self.cache, self.first, self.last, self.active = cache, first, last, active
+    def __init__(self, cache: SlotCache, rows: range, active: list[int]):
+        self.cache, self.rows, self.active = cache, rows, active
 
     def begin(self, tokens: int) -> tuple[Tensor, Tensor]:
         cache, device = self.cache, self.cache.keys.device
@@ -107,19 +112,96 @@ class SlotView:
         if end > cache.capacity:
             raise ValueError(f"{end} tokens don't fit in a slot of {cache.capacity}")
         self.width = read_width(end, cache.capacity)
-        starts = torch.tensor(cache.lengths[self.first : self.last], device=device)
-        self.rows = torch.arange(self.first, self.last, device=device)[:, None]
+        starts = torch.tensor([cache.lengths[slot] for slot in self.rows], device=device)
+        self.index = torch.tensor(self.rows, device=device)[:, None]
         # An idle row writes too, just past its own end, where its next real token will go.
         self.places = starts[:, None] + torch.arange(tokens, device=device)
         return self.places, look_back(self.places, self.width)
 
     def store(self, layer: int, k: Tensor, v: Tensor) -> tuple[Tensor, Tensor]:
         keys, values = self.cache.keys[layer], self.cache.values[layer]
-        keys[self.rows, :, self.places] = k.transpose(1, 2)
-        values[self.rows, :, self.places] = v.transpose(1, 2)
-        rows = slice(self.first, self.last)
+        keys[self.index, :, self.places] = k.transpose(1, 2)
+        values[self.index, :, self.places] = v.transpose(1, 2)
+        rows = slice(self.rows.start, self.rows.stop)
         return keys[rows, :, : self.width], values[rows, :, : self.width]
 
     def advance(self, tokens: int) -> None:
         for slot in self.active:
             self.cache.lengths[slot] += tokens
+
+
+class PagedCache:
+    """Memory split into small pages, which each request takes only as many of as it needs.
+
+    A request's pages can lie anywhere, so a step first copies them side by side. That copy is the
+    price of the memory saved. Servers with their own GPU kernels, vllm-metal among them, avoid it
+    by reading the pages where they lie.
+    """
+
+    def __init__(self, model: Qwen3, tokens: int):
+        pages = tokens // ROUND
+        self.capacity = pages * ROUND
+        self.keys = allocate(model, pages, ROUND)
+        self.values = allocate(model, pages, ROUND)
+        self.free = list(range(pages))
+        self.pages: dict[int, list[int]] = {}  # by owner
+        self.lengths: dict[int, int] = {}
+        self.names = itertools.count()
+
+    def take(self, request: Request) -> int | None:
+        """Reserve every page a request can come to need. None means it has to wait.
+
+        Reserving up front means a request that has started can always finish. Real servers reserve
+        less, fit more, and have to push a request out again when they guess wrong.
+        """
+        needed = -(-request.length // ROUND)
+        if needed > len(self.free):
+            return None
+        owner = next(self.names)
+        self.pages[owner] = [self.free.pop() for _ in range(needed)]
+        self.lengths[owner] = 0
+        return owner
+
+    def release(self, owner: int) -> None:
+        self.free += self.pages.pop(owner)
+        del self.lengths[owner]
+
+    def one(self, owner: int) -> "PagedView":
+        return PagedView(self, [owner])
+
+    def many(self, owners: list[int]) -> "PagedView":
+        return PagedView(self, owners)
+
+
+class PagedView:
+    """The pages of a few requests, one request a row, for one model step."""
+
+    def __init__(self, cache: PagedCache, owners: list[int]):
+        self.cache, self.rows = cache, owners
+
+    def begin(self, tokens: int) -> tuple[Tensor, Tensor]:
+        cache, device = self.cache, self.cache.keys.device
+        starts = [cache.lengths[owner] for owner in self.rows]
+        for owner, start in zip(self.rows, starts, strict=True):
+            if start + tokens > len(cache.pages[owner]) * ROUND:
+                raise ValueError(f"{start + tokens} tokens don't fit in the pages reserved")
+        count = -(-(max(starts) + tokens) // ROUND)
+        # Shorter rows are filled up with page 0, which their mask hides.
+        table = [(cache.pages[owner][:count] + [0] * count)[:count] for owner in self.rows]
+        self.table = torch.tensor(table, device=device)
+        places = torch.tensor(starts, device=device)[:, None] + torch.arange(tokens, device=device)
+        self.into = self.table.gather(1, places // ROUND), places % ROUND
+        return places, look_back(places, count * ROUND)
+
+    def store(self, layer: int, k: Tensor, v: Tensor) -> tuple[Tensor, Tensor]:
+        return self._store(self.cache.keys[layer], k), self._store(self.cache.values[layer], v)
+
+    def _store(self, pool: Tensor, new: Tensor) -> Tensor:
+        page, offset = self.into
+        pool[page, :, offset] = new.transpose(1, 2)
+        # [rows, pages, heads, ROUND, D] to [rows, heads, all tokens, D]
+        return pool[self.table].transpose(1, 2).flatten(2, 3)
+
+    def advance(self, tokens: int) -> None:
+        for owner in self.rows:
+            self.cache.lengths[owner] += tokens

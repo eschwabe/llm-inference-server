@@ -20,6 +20,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import httpx
@@ -95,7 +96,10 @@ def one_run(command: list[str], workload: str, log: Path) -> dict:
         asyncio.run(send(url, build(workload, seed=1)))
         before = stats(url)
         result = summarize(asyncio.run(send(url, build(workload))))
-        counts = {key: value - before[key] for key, value in stats(url).items()}
+        counts = {
+            key: value if key.startswith("peak_") else value - before[key]
+            for key, value in stats(url).items()
+        }
         if counts.get("slots"):
             counts["idle_share"] = 1 - counts["useful"] / counts["slots"]
         return result | counts | {"peak_memory_bytes": peak_memory(pid)}
@@ -132,6 +136,7 @@ def print_table(rows: list[dict]) -> None:
         "gap max": ("gap_max", 1000, "ms"),
         "tokens/s": ("tokens_per_second", 1, ""),
         "idle slots": ("idle_share", 100, "%"),
+        "most active": ("peak_active", 1, ""),
         "memory": ("peak_memory_bytes", 1e-9, "GB"),
     }
     print(f"\n{'server':22}{'workload':14}" + "".join(f"{name:>12}" for name in columns))
@@ -144,8 +149,12 @@ def print_table(rows: list[dict]) -> None:
     print()
 
 
-def policy(name: str, *options: str) -> Callable[..., list[str]]:
-    return lambda **limits: ours("--scheduler", name, *options, **limits)
+# The same memory for the paged cache as for 16 slots of the mixed workload's longest request.
+PAGED = ("--paged-tokens", str(16 * WORKLOADS["mixed"].max_length))
+
+
+def policy(name: str, *options: str, batch: int = 16) -> Callable[..., list[str]]:
+    return partial(ours, "--scheduler", name, *options, batch=batch)
 
 
 @dataclass(frozen=True)
@@ -219,6 +228,14 @@ EXPERIMENTS = {
                 ("chunks of 1024", ("--chunk", "1024")),
             )
         ),
+    ),
+    "paged": served(
+        "Stretch: paged KV cache",
+        "8-paged-cache",
+        ("16 slots", policy("continuous"), "mixed"),
+        ("pages, 16 at once", policy("continuous", *PAGED), "mixed"),
+        ("pages, up to 64", policy("continuous", *PAGED, batch=64), "mixed"),
+        first=script("bench.step_times"),
     ),
 }
 

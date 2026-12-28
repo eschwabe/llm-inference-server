@@ -7,13 +7,13 @@
   },
   "device": "mps",
   "dtype": "bfloat16",
-  "runs": 1,
+  "runs": 5,
   "tokens": 512,
   "seconds": {
-    "attention": 0.042626332004147116,
-    "feed_forward": 0.03160016499896301,
-    "norm": 0.023514668006100692,
-    "logits": 0.018183291002060287
+    "attention": 0.04285491798509611,
+    "feed_forward": 0.03263741898263106,
+    "norm": 0.02465471399045782,
+    "logits": 0.017098875003284775
   },
-  "whole_pass_seconds": 0.07829370800027391
+  "whole_pass_seconds": 0.07830079099949216
 }

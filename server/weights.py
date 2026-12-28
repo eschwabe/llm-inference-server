@@ -27,6 +27,11 @@ def load_config(path: Path) -> dict:
     return json.loads((path / "config.json").read_text())
 
 
+def load_end_tokens(path: Path) -> list[int]:
+    ids = json.loads((path / "generation_config.json").read_text())["eos_token_id"]
+    return ids if isinstance(ids, list) else [ids]
+
+
 def load_weights(
     path: Path, dtype: torch.dtype = torch.float32, device: str = "cpu"
 ) -> dict[str, torch.Tensor]:

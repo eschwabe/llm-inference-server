@@ -31,3 +31,11 @@ Predictions are written in [PREDICTIONS.md](PREDICTIONS.md) before anything is m
 ## Benchmark machine
 
 Not recorded yet: chip, memory and macOS version.
+
+## Run it
+
+```
+uv run python -m server
+curl -N http://127.0.0.1:8000/v1/completions -H 'content-type: application/json' \
+  -d '{"prompt": "The capital of France is", "max_tokens": 32, "stream": true}'
+```

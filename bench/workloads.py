@@ -46,12 +46,18 @@ def interruption(rng: random.Random) -> list[Job]:
     return [*short, Job(_prompt(rng, 4096), 256, 2.0)]
 
 
+def warmup(rng: random.Random) -> list[Job]:
+    """Its timings are thrown away."""
+    return [Job(_prompt(rng, 256), 32, 0.0) for _ in range(4)]
+
+
 WORKLOADS = {
     "single": single,
     "uniform": uniform,
     "mixed": mixed,
     "interruption": interruption,
     "queue8": queue8,
+    "warmup": warmup,
 }
 
 

@@ -266,7 +266,7 @@ class PagedView:
         self.into = table.gather(1, places // ROUND), places % ROUND
         # Each head's part of a page is one run of memory. List them in the order attention reads.
         heads = cache.keys.shape[2]
-        runs = table[:, None] * heads + torch.arange(heads, device=device)[None, :, None]
+        runs = table[:, None] * heads + torch.arange(heads, device=device)[:, None]
         self.runs = runs.flatten()
         return places, look_back(places, count * ROUND)
 
@@ -278,9 +278,8 @@ class PagedView:
         pool[page, :, offset] = new.transpose(1, 2)
         # On Apple GPUs PyTorch's `index_select` copies whole runs, eight bytes at a time. Plain
         # indexing looks up every single number.
-        heads, size = pool.shape[1], pool.shape[3]
-        copied = pool.flatten(0, 1).index_select(0, self.runs)
-        return copied.view(len(self.rows), heads, -1, size)
+        rows, heads, _, size = new.shape
+        return pool.flatten(0, 1).index_select(0, self.runs).view(rows, heads, -1, size)
 
     def advance(self, tokens: int) -> None:
         for owner in self.rows:

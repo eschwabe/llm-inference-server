@@ -15,6 +15,21 @@ engine loop does one thing per step:
 Steps 2 and 3 take turns when both have work, so a steady stream of new prompts slows the active
 requests but can't stop them.
 
+```mermaid
+flowchart TB
+    start(["Step starts"]) --> free["Drop cancelled requests,<br/>free the slots of finished ones"]
+    free --> admit["Give the first in the queue a slot,<br/>if one is free and no prompt is pending"]
+    admit --> pending{"Is a prompt pending?"}
+    pending -->|yes| turn{"Is it the prompt's turn,<br/>or is nobody decoding?"}
+    turn -->|yes| prefill["Prefill:<br/>run the prompt"]
+    turn -->|no| decode["Decode: one token for every<br/>request past its prompt"]
+    pending -->|no| active{"Is anyone<br/>decoding?"}
+    active -->|yes| decode
+    active -->|no| idle(["Nothing to do:<br/>wait for a request"])
+```
+
+A pending prompt is one that has a slot but hasn't been run yet.
+
 Rows of different lengths can share a step because each row has its own position and its own mask.
 Nothing is padded: a row's tokens start at column 0 of its slot, and the mask hides what lies beyond
 its length, including anything the slot's last owner left there.

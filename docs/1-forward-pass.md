@@ -17,6 +17,29 @@ Then the row is compared with every row of the embedding table, which gives 151,
 uses the same table for input and output, so the file's separate output layer is a copy and the
 loader drops it.
 
+In this diagram, the arrows that skip ahead to **add** carry the row itself,
+so each part only adds to it.
+
+```mermaid
+flowchart TB
+    tokens["Token IDs"] --> embed["Embedding table"] --> norm1
+
+    subgraph layer["One layer, repeated 28 times"]
+        norm1["RMSNorm"] --> qk["Query and key<br/>normalize, then rotate by position"]
+        norm1 --> v["Value"]
+        qk -->|"key"| cache[("KV cache<br/>from milestone 2")]
+        v --> cache
+        qk -->|"query"| attention["Attention"]
+        cache -->|"keys and values so far"| attention
+        attention --> add1(("add"))
+        add1 --> norm2["RMSNorm"] --> ff["Feed-forward"] --> add2(("add"))
+        add1 --> add2
+    end
+
+    embed --> add1
+    add2 --> norm3["RMSNorm"] --> output["Embedding table again"] --> scores["151,936 scores"]
+```
+
 Four details distinguish Qwen3 from a textbook transformer:
 
 - **RMSNorm** rescales each vector before each step, so values don't grow layer by layer. It is done

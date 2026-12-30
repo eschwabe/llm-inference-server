@@ -18,6 +18,24 @@ A token's key and value depend only on the tokens up to it. So two prompts that 
 - **Forgetting.** A page nobody uses is kept until its room is needed. Then the one unused for longest
   goes first.
 
+A page moves between three states:
+
+```mermaid
+stateDiagram-v2
+    state "Empty" as empty
+    state "In use, by one request or more" as used
+    state "Kept, with no user" as kept
+
+    [*] --> empty
+    empty --> used: A request reserves it
+    used --> kept: Last user leaves, page has a name
+    used --> empty: Last user leaves, page has no name
+    kept --> used: A prompt matches, contents reused
+    kept --> used: Room is needed, name and contents given up
+```
+
+Pages that hold output never get a name, so they always go back to empty.
+
 At least one token of every prompt always runs, because its scores choose the first new token.
 
 ## What to expect

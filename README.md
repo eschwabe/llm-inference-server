@@ -32,6 +32,11 @@ uv run pytest
 Predictions are written in [PREDICTIONS.md](PREDICTIONS.md) before anything is measured, with the
 result next to each.
 
+## How it fits together
+
+[The architecture page](docs/architecture.md) has diagrams of the parts and of a request's way through
+them. Each milestone has a note in [docs/](docs) that explains it.
+
 ## Results
 
 Tokens per second on the benchmark Mac, for 64 requests of mixed length:

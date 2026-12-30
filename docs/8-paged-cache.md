@@ -9,6 +9,39 @@ The pool is split into pages of 64 tokens. A request that will hold at most 200 
 pages, wherever they happen to be free. A table lists each request's pages in order, much as an
 operating system maps memory for programs.
 
+Here request A holds 4 pages and B holds 2. Each step copies them into rows before attention can read
+them:
+
+```mermaid
+flowchart LR
+    subgraph tables["Page tables"]
+        a["Request A<br/>pages 1, 4, 5, 7"]
+        b["Request B<br/>pages 2, 6"]
+    end
+
+    subgraph pool["Pool of 64-token pages"]
+        p0["0: free"]
+        p1["1: A"]
+        p2["2: B"]
+        p3["3: free"]
+        p4["4: A"]
+        p5["5: A"]
+        p6["6: B"]
+        p7["7: A"]
+    end
+
+    subgraph rows["Copied side by side, in every layer"]
+        ra["Row A: 1, 4, 5, 7"]
+        rb["Row B: 2, 6, filler, filler"]
+    end
+
+    a --> p1 & p4 & p5 & p7 --> ra
+    b --> p2 & p6 --> rb
+    ra & rb --> attention["Attention"]
+```
+
+Every row is as wide as the longest one, and the mask hides the filler.
+
 In `core/cache.py`, `PagedCache` offers the same few methods as `SlotCache`, so the scheduler
 doesn't know which one it has. A request that doesn't fit yet waits at the front of the queue.
 

@@ -20,6 +20,8 @@ memory trade off as they do.
 - `server/`: weights, HTTP and streaming.
 - `bench/`: load generation, measurement and plots.
 - `scripts/`: one-off setup commands.
+- `docs/`: a note per milestone, and `architecture.md` for how the parts fit together. Diagrams are
+  Mermaid; update them when the code they show changes.
 
 ## Commands
 

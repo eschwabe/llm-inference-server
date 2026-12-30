@@ -9,35 +9,37 @@ The pool is split into pages of 64 tokens. A request that will hold at most 200 
 pages, wherever they happen to be free. A table lists each request's pages in order, much as an
 operating system maps memory for programs.
 
-Here request A holds 4 pages and B holds 2. Each step copies them into rows before attention can read
+Here request A holds 3 pages and B holds 1. Each step copies them into rows before attention can read
 them:
 
 ```mermaid
+---
+config:
+  layout: elk
+---
 flowchart LR
-    subgraph tables["Page tables"]
-        a["Request A<br/>pages 1, 4, 5, 7"]
-        b["Request B<br/>pages 2, 6"]
-    end
+    a["Request A"]
+    b["Request B"]
 
     subgraph pool["Pool of 64-token pages"]
-        p0["0: free"]
-        p1["1: A"]
-        p2["2: B"]
-        p3["3: free"]
-        p4["4: A"]
-        p5["5: A"]
-        p6["6: B"]
-        p7["7: A"]
+        p0["Page 0"]
+        p1["Page 1, free"]
+        p2["Page 2"]
+        p3["Page 3"]
+        p4["Page 4"]
     end
 
-    subgraph rows["Copied side by side, in every layer"]
-        ra["Row A: 1, 4, 5, 7"]
-        rb["Row B: 2, 6, filler, filler"]
-    end
+    rowa["Row A<br/>pages 0, 2, 3"]
+    rowb["Row B<br/>page 4, filler, filler"]
+    attention["Attention"]
 
-    a --> p1 & p4 & p5 & p7 --> ra
-    b --> p2 & p6 --> rb
-    ra & rb --> attention["Attention"]
+    a -->|"1st"| p0
+    a -->|"2nd"| p2
+    a -->|"3rd"| p3
+    b -->|"1st"| p4
+    p0 & p2 & p3 -->|"copy"| rowa
+    p4 -->|"copy"| rowb
+    rowa & rowb -->|"read"| attention
 ```
 
 Every row is as wide as the longest one, and the mask hides the filler.

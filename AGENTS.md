@@ -20,8 +20,19 @@ memory trade off as they do.
 - `server/`: weights, HTTP and streaming.
 - `bench/`: load generation, measurement and plots.
 - `scripts/`: one-off setup commands.
-- `docs/`: a note per milestone, and `architecture.md` for how the parts fit together. Diagrams are
-  Mermaid; update them when the code they show changes.
+- `docs/`: a note per milestone, and `architecture.md` for how the parts fit together.
+
+## Diagrams
+
+- Draw them in Mermaid inside the Markdown, and update them when the code they show changes.
+- At most 12 nodes. Past that, split the diagram.
+- Label every arrow.
+- Keep context (what the server talks to) and detail (what is inside a part) in separate diagrams.
+- Use `flowchart` with `subgraph` for structure, `sequenceDiagram` for order in time and
+  `stateDiagram-v2` for states. No icon packs, because GitHub doesn't load them.
+- Put `layout: elk` in the front matter of a flowchart whose arrows branch or join. Viewers without
+  ELK fall back to the older layout, so check that the diagram reads well in both.
+- Draw a plain chain top to bottom. GitHub's zoom buttons cover the end of a short, wide diagram.
 
 ## Commands
 

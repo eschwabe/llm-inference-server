@@ -3,35 +3,60 @@
 The server is one process with two threads that matter: one speaks HTTP, the other runs the model.
 This page shows the parts and how a request moves through them. The numbered notes explain each part.
 
-## Components
+## Context
+
+What the server talks to:
 
 ```mermaid
-flowchart TB
-    client["Client<br/>curl, bench/loadgen.py"]
+---
+config:
+  layout: elk
+---
+flowchart LR
+    client["Client<br/>curl or an app"]
+    files["Model files on disk"]
+    loadgen["Load generator<br/>bench/"]
+    server["This server"]
+    gpu["Apple GPU"]
 
+    client <-->|"prompt in, tokens out"| server
+    files -->|"weights and tokenizer"| server
+    loadgen -->|"timed requests"| server
+    server -->|"model steps"| gpu
+```
+
+## Components
+
+Inside the server, `server/` handles HTTP and `core/` is the engine, which knows nothing about HTTP:
+
+```mermaid
+---
+config:
+  layout: elk
+---
+flowchart TB
     subgraph server["server/"]
         app["app.py<br/>checks requests, streams tokens"]
         engine["engine.py<br/>runs the loop on its own thread"]
-        weights["weights.py<br/>loads the model at startup"]
     end
 
-    subgraph core["core/ (knows nothing about HTTP)"]
+    subgraph core["core/"]
         scheduler["scheduler.py<br/>picks the work for each step"]
         model["model.py<br/>Qwen3 forward pass"]
         cache["cache.py, batch.py<br/>keys and values of earlier tokens"]
         sampler["sampler.py<br/>picks the next token"]
     end
 
-    client <-->|"HTTP, server-sent events"| app
     app -->|"requests, through a queue"| engine
     engine -->|"requests, one step at a time"| scheduler
+    scheduler -->|"each new token"| app
     scheduler -->|"take and release room"| cache
-    scheduler -->|"tokens to run"| model
+    scheduler <-->|"tokens in, scores out"| model
+    scheduler <-->|"scores in, token out"| sampler
     model <-->|"earlier keys and values"| cache
-    scheduler -->|"scores"| sampler
-    scheduler -.->|"each new token"| app
-    weights -.->|"builds"| model
 ```
+
+At startup, `server/weights.py` loads the weights and builds the model.
 
 A `Request` (`core/request.py`) is what the parts pass around. It holds the prompt, the settings, the
 output so far, and `emit`, the function that sends each token back to the HTTP thread.

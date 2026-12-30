@@ -26,7 +26,7 @@ stateDiagram-v2
     state "In use, by one request or more" as used
     state "Kept, with no user" as kept
 
-    [*] --> empty
+    [*] --> empty: Server starts
     empty --> used: A request reserves it
     used --> kept: Last user leaves, page has a name
     used --> empty: Last user leaves, page has no name

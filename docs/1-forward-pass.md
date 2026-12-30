@@ -17,27 +17,34 @@ Then the row is compared with every row of the embedding table, which gives 151,
 uses the same table for input and output, so the file's separate output layer is a copy and the
 loader drops it.
 
-In this diagram, the arrows that skip ahead to **add** carry the row itself,
-so each part only adds to it.
+The whole pass:
 
 ```mermaid
+flowchart LR
+    ids["Token IDs"] -->|"look up"| embedding["Embedding<br/>table"]
+    embedding -->|"one row per token"| layers["28 layers"]
+    layers -->|"final rows"| again["RMSNorm, then<br/>embedding table again"]
+    again -->|"compare"| scores["151,936<br/>scores"]
+```
+
+Inside one layer, the row itself skips ahead to each **add**, so each part only adds to it:
+
+```mermaid
+---
+config:
+  layout: elk
+---
 flowchart TB
-    tokens["Token IDs"] --> embed["Embedding table"] --> norm1
-
-    subgraph layer["One layer, repeated 28 times"]
-        norm1["RMSNorm"] --> qk["Query and key<br/>normalize, then rotate by position"]
-        norm1 --> v["Value"]
-        qk -->|"key"| cache[("KV cache<br/>from milestone 2")]
-        v --> cache
-        qk -->|"query"| attention["Attention"]
-        cache -->|"keys and values so far"| attention
-        attention --> add1(("add"))
-        add1 --> norm2["RMSNorm"] --> ff["Feed-forward"] --> add2(("add"))
-        add1 --> add2
-    end
-
-    embed --> add1
-    add2 --> norm3["RMSNorm"] --> output["Embedding table again"] --> scores["151,936 scores"]
+    before["Row from the layer before"] -->|"copy"| prepare["RMSNorm, then make<br/>query, key and value"]
+    prepare -->|"new key and value"| cache[("KV cache<br/>from milestone 2")]
+    prepare -->|"query"| attention["Attention"]
+    cache -->|"all keys and values so far"| attention
+    attention -->|"change to the row"| add1(("add"))
+    before -->|"row, unchanged"| add1
+    add1 -->|"copy"| ff["RMSNorm, then<br/>feed-forward"]
+    ff -->|"change to the row"| add2(("add"))
+    add1 -->|"row, unchanged"| add2
+    add2 -->|"new row"| after["Next layer"]
 ```
 
 Four details distinguish Qwen3 from a textbook transformer:

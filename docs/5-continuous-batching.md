@@ -16,16 +16,28 @@ Steps 2 and 3 take turns when both have work, so a steady stream of new prompts 
 requests but can't stop them.
 
 ```mermaid
+---
+config:
+  layout: elk
+---
 flowchart TB
-    start(["Step starts"]) --> free["Drop cancelled requests,<br/>free the slots of finished ones"]
-    free --> admit["Give the first in the queue a slot,<br/>if one is free and no prompt is pending"]
-    admit --> pending{"Is a prompt pending?"}
-    pending -->|yes| turn{"Is it the prompt's turn,<br/>or is nobody decoding?"}
-    turn -->|yes| prefill["Prefill:<br/>run the prompt"]
-    turn -->|no| decode["Decode: one token for every<br/>request past its prompt"]
-    pending -->|no| active{"Is anyone<br/>decoding?"}
-    active -->|yes| decode
-    active -->|no| idle(["Nothing to do:<br/>wait for a request"])
+    free["Drop cancelled requests, free the slots of finished ones"]
+    admit["Give the first in the queue a slot, if one is free and no prompt is pending"]
+    pending{"Is a prompt pending?"}
+    turn{"Is it the prompt's turn, or is nobody decoding?"}
+    active{"Is anyone<br/>decoding?"}
+    prefill["Prefill:<br/>run the prompt"]
+    decode["Decode: one token for every request past its prompt"]
+    idle(["Nothing to do:<br/>wait for a request"])
+
+    free -->|"then"| admit
+    admit -->|"then"| pending
+    pending -->|"yes"| turn
+    pending -->|"no"| active
+    turn -->|"yes"| prefill
+    turn -->|"no"| decode
+    active -->|"yes"| decode
+    active -->|"no"| idle
 ```
 
 A pending prompt is one that has a slot but hasn't been run yet.

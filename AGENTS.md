@@ -32,6 +32,7 @@ memory trade off as they do.
   `stateDiagram-v2` for states. No icon packs, because GitHub doesn't load them.
 - Put `layout: elk` in the front matter of a flowchart whose arrows branch or join. Viewers without
   ELK fall back to the older layout, so check that the diagram reads well in both.
+- Draw a plain chain top to bottom. GitHub's zoom buttons cover the end of a short, wide diagram.
 
 ## Commands
 

@@ -20,11 +20,11 @@ loader drops it.
 The whole pass:
 
 ```mermaid
-flowchart LR
-    ids["Token IDs"] -->|"look up"| embedding["Embedding<br/>table"]
+flowchart TB
+    ids["Token IDs"] -->|"look up"| embedding["Embedding table"]
     embedding -->|"one row per token"| layers["28 layers"]
     layers -->|"final rows"| again["RMSNorm, then<br/>embedding table again"]
-    again -->|"compare"| scores["151,936<br/>scores"]
+    again -->|"compare"| scores["151,936 scores"]
 ```
 
 Inside one layer, the row itself skips ahead to each **add**, so each part only adds to it:
@@ -35,7 +35,7 @@ config:
   layout: elk
 ---
 flowchart TB
-    before["Row from the layer before"] -->|"copy"| prepare["RMSNorm, then make<br/>query, key and value"]
+    before["Row from the layer before"] -->|"copy"| prepare["RMSNorm, then make query, key and value"]
     prepare -->|"new key and value"| cache[("KV cache<br/>from milestone 2")]
     prepare -->|"query"| attention["Attention"]
     cache -->|"all keys and values so far"| attention

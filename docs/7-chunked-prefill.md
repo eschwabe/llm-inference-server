@@ -13,8 +13,12 @@ so every active stream shows one long gap at the same moment. A reader sees the 
 The cache already allows a prompt to arrive in pieces: a chunk is stored after the last one, and may
 look at everything before it. So this milestone changes only the scheduler. A slot can now be half
 filled, and the loop alternates between one chunk and one decode step. Only the last chunk gives a
-token. In [the diagram of a step](5-continuous-batching.md#how-it-works), a prompt stays pending until
-then.
+token.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/chunks-dark.svg">
+  <img src="diagrams/chunks.svg" alt="Two timelines of active streams and one long prompt. Read whole, the prompt gives the streams one long pause. Read in small chunks, it gives them three short pauses with a token between each, and its own first token comes later.">
+</picture>
 
 ## The trade
 

@@ -9,40 +9,13 @@ The pool is split into pages of 64 tokens. A request that will hold at most 200 
 pages, wherever they happen to be free. A table lists each request's pages in order, much as an
 operating system maps memory for programs.
 
-Here request A holds 3 pages and B holds 1. Each step copies them into rows before attention can read
-them:
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/pages-dark.svg">
+  <img src="diagrams/pages.svg" alt="The same memory used two ways. Three fixed slots hold three requests, and most of each slot is reserved but never used. Split into pages, the memory holds six requests, with each one's pages scattered. Every step then copies a request's pages side by side into one row, with filler after the shorter ones.">
+</picture>
 
-```mermaid
----
-config:
-  layout: elk
----
-flowchart LR
-    a["Request A"]
-    b["Request B"]
-
-    subgraph pool["Pool of 64-token pages"]
-        p0["Page 0"]
-        p1["Page 1, free"]
-        p2["Page 2"]
-        p3["Page 3"]
-        p4["Page 4"]
-    end
-
-    rowa["Row A<br/>pages 0, 2, 3"]
-    rowb["Row B<br/>page 4, filler, filler"]
-    attention["Attention"]
-
-    a -->|"1st"| p0
-    a -->|"2nd"| p2
-    a -->|"3rd"| p3
-    b -->|"1st"| p4
-    p0 & p2 & p3 -->|"copy"| rowa
-    p4 -->|"copy"| rowb
-    rowa & rowb -->|"read"| attention
-```
-
-Every row is as wide as the longest one, and the mask hides the filler.
+Requests D, E and F are copied the same way. Every row is as wide as the longest one, and the mask
+hides the filler.
 
 In `core/cache.py`, `PagedCache` offers the same few methods as `SlotCache`, so the scheduler
 doesn't know which one it has. A request that doesn't fit yet waits at the front of the queue.

@@ -1,0 +1,42 @@
+...@light
+
+vars.d2-config.title: One pass through the model
+
+layout: grid {columns: 1; gap: 48}
+
+embed: "Embedding table: turns each token ID into a row of numbers" {class: part}
+layer: "One layer, repeated 28 times" {
+  class: panel
+  label.near: top-left
+  layout: grid {
+    widths: 1 fit 1
+    horizontal-gap: 120
+    vertical-gap: 44
+    padding: 24
+    map: |
+      _  in         _
+      _  attention  cache
+      _  add1       _
+      _  forward    _
+      _  add2       _
+    |
+  }
+  in: The row so far {class: part}
+  cache: KV cache {class: part; shape: cylinder}
+  attention: "Attention\nlooks back at earlier tokens" {class: key}
+  add1: "+" {class: part; shape: circle}
+  forward: "Feed-forward\nworks on each token alone" {class: busy}
+  add2: "+" {class: part; shape: circle}
+
+  attention <-> cache: keys and values
+  in -> attention
+  (in -> attention)[0] -> add1: row
+  attention -> add1
+  add1 -> forward
+  forward -> add2
+  (add1 -> forward)[0] -> add2: row
+}
+scores: "Embedding table again: 151,936 scores" {class: part}
+
+embed -> layer.in
+layer.add2 -> scores: after the last layer

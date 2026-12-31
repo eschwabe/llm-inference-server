@@ -16,8 +16,10 @@ Steps 2 and 3 take turns when both have work, so a steady stream of new prompts 
 requests but can't stop them.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="diagrams/batching-dark.svg">
-  <img src="diagrams/batching.svg" alt="Five requests in three slots. With static batching, slots sit idle until the longest request in the group is done, and the work takes 10 steps. With continuous batching, waiting requests take a slot soon after it is free, and the same work takes 8 steps.">
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="diagrams/batching-dark.svg">
+  <source media="(prefers-reduced-motion: reduce)" srcset="diagrams/batching.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/batching-steps-dark.svg">
+  <img src="diagrams/batching-steps.svg" alt="Five requests in three slots. With static batching, slots sit idle until the longest request in the group is done, and the work takes 10 steps. With continuous batching, waiting requests take a slot soon after it is free, and the same work takes 8 steps.">
 </picture>
 
 Each column is one decode step. The steps that read prompts aren't drawn. Continuous batching reads

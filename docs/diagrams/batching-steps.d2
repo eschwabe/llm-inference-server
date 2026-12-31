@@ -1,0 +1,206 @@
+...@light
+
+vars.d2-config: {
+  title: Static and continuous batching, step by step
+  animate-interval: 1200ms
+  animate-duration: 400ms
+  animate-progress-color: ${key-line}
+}
+
+# batching.d2 is the still version of this. Change both.
+
+layout: grid {columns: 1; gap: 24}
+
+static: "Static: a group runs until its longest request is done" {
+  class: panel
+  layout: grid {
+    widths: fit 1 1 1 1 1 1 1 1 1 1
+    gap: 4
+    padding: 16
+    map: |
+      n   1  2  3  4  5  6  7  8  9  10
+      r1  A  _  _  _  _  _  _  _  _  _
+      r2  B  _  _  _  _  _  _  _  _  _
+      r3  C  _  _  _  _  _  _  _  _  _
+      w   D  E  _  _  _  _  _  _  _  _
+    |
+  }
+  *.class: note
+}
+continuous: "Continuous: a free slot goes to the next request" {
+  class: panel
+  layout: grid {
+    widths: fit 1 1 1 1 1 1 1 1 1 1
+    gap: 4
+    padding: 16
+    map: |
+      n   1    2  3  4  5  6  7  8  9  10
+      r1  A    _  _  _  _  _  _  _  _  _
+      r2  i21  _  _  _  _  _  _  _  _  _
+      r3  i31  _  _  _  _  _  _  _  _  _
+      w   B    C  D  E  _  _  _  _  _  _
+    |
+  }
+  *.class: note
+  # Named here so that they slide over the other cells, not under them.
+  B
+  C
+  D
+  E
+}
+
+*.n: Step
+*.r1: Slot 1
+*.r2: Slot 2
+*.r3: Slot 3
+*.w: Waiting
+*.A.class: busy
+*.B.class: busy
+*.C.class: busy
+*.D.class: key
+*.E.class: key
+*.i*: idle {class: idle}
+
+steps: {
+  s2: {
+    static.layout.map: |
+      n   1  2  3  4  5  6  7  8  9  10
+      r1  A  A  _  _  _  _  _  _  _  _
+      r2  B  B  _  _  _  _  _  _  _  _
+      r3  C  C  _  _  _  _  _  _  _  _
+      w   D  E  _  _  _  _  _  _  _  _
+    |
+    continuous.layout.map: |
+      n   1    2    3  4  5  6  7  8  9  10
+      r1  A    A    _  _  _  _  _  _  _  _
+      r2  i21  B    _  _  _  _  _  _  _  _
+      r3  i31  i31  _  _  _  _  _  _  _  _
+      w   C    D    E  _  _  _  _  _  _  _
+    |
+  }
+  s3: {
+    static.layout.map: |
+      n   1  2  3    4  5  6  7  8  9  10
+      r1  A  A  i12  _  _  _  _  _  _  _
+      r2  B  B  B    _  _  _  _  _  _  _
+      r3  C  C  C    _  _  _  _  _  _  _
+      w   D  E  _    _  _  _  _  _  _  _
+    |
+    continuous.layout.map: |
+      n   1    2    3    4  5  6  7  8  9  10
+      r1  A    A    i12  _  _  _  _  _  _  _
+      r2  i21  B    B    _  _  _  _  _  _  _
+      r3  i31  i31  C    _  _  _  _  _  _  _
+      w   D    E    _    _  _  _  _  _  _  _
+    |
+  }
+  s4: {
+    static.layout.map: |
+      n   1  2  3    4    5  6  7  8  9  10
+      r1  A  A  i12  i12  _  _  _  _  _  _
+      r2  B  B  B    B    _  _  _  _  _  _
+      r3  C  C  C    i32  _  _  _  _  _  _
+      w   D  E  _    _    _  _  _  _  _  _
+    |
+    continuous.layout.map: |
+      n   1    2    3    4  5  6  7  8  9  10
+      r1  A    A    i12  D  _  _  _  _  _  _
+      r2  i21  B    B    B  _  _  _  _  _  _
+      r3  i31  i31  C    C  _  _  _  _  _  _
+      w   E    _    _    _  _  _  _  _  _  _
+    |
+  }
+  s5: {
+    static.layout.map: |
+      n   1  2  3    4    5    6  7  8  9  10
+      r1  A  A  i12  i12  i12  _  _  _  _  _
+      r2  B  B  B    B    B    _  _  _  _  _
+      r3  C  C  C    i32  i32  _  _  _  _  _
+      w   D  E  _    _    _    _  _  _  _  _
+    |
+    continuous.layout.map: |
+      n   1    2    3    4  5  6  7  8  9  10
+      r1  A    A    i12  D  D  _  _  _  _  _
+      r2  i21  B    B    B  B  _  _  _  _  _
+      r3  i31  i31  C    C  C  _  _  _  _  _
+      w   E    _    _    _  _  _  _  _  _  _
+    |
+  }
+  s6: {
+    static.layout.map: |
+      n   1  2  3    4    5    6    7  8  9  10
+      r1  A  A  i12  i12  i12  i12  _  _  _  _
+      r2  B  B  B    B    B    B    _  _  _  _
+      r3  C  C  C    i32  i32  i32  _  _  _  _
+      w   D  E  _    _    _    _    _  _  _  _
+    |
+    continuous.layout.map: |
+      n   1    2    3    4  5  6  7  8  9  10
+      r1  A    A    i12  D  D  D  _  _  _  _
+      r2  i21  B    B    B  B  B  _  _  _  _
+      r3  i31  i31  C    C  C  E  _  _  _  _
+      w   _    _    _    _  _  _  _  _  _  _
+    |
+  }
+  s7: {
+    static.layout.map: |
+      n   1  2  3    4    5    6    7    8  9  10
+      r1  A  A  i12  i12  i12  i12  D    _  _  _
+      r2  B  B  B    B    B    B    E    _  _  _
+      r3  C  C  C    i32  i32  i32  i32  _  _  _
+      w   _  _  _    _    _    _    _    _  _  _
+    |
+    continuous.layout.map: |
+      n   1    2    3    4  5  6  7  8  9  10
+      r1  A    A    i12  D  D  D  D  _  _  _
+      r2  i21  B    B    B  B  B  B  _  _  _
+      r3  i31  i31  C    C  C  E  E  _  _  _
+      w   _    _    _    _  _  _  _  _  _  _
+    |
+  }
+  s8: {
+    static.layout.map: |
+      n   1  2  3    4    5    6    7    8    9  10
+      r1  A  A  i12  i12  i12  i12  D    D    _  _
+      r2  B  B  B    B    B    B    E    E    _  _
+      r3  C  C  C    i32  i32  i32  i32  i32  _  _
+      w   _  _  _    _    _    _    _    _    _  _
+    |
+    continuous.layout.map: |
+      n   1    2    3    4  5  6  7  8    9  10
+      r1  A    A    i12  D  D  D  D  i14  _  _
+      r2  i21  B    B    B  B  B  B  i23  _  _
+      r3  i31  i31  C    C  C  E  E  E    _  _
+      w   _    _    _    _  _  _  _  _    _  _
+    |
+  }
+  s9: {
+    static.layout.map: |
+      n   1  2  3    4    5    6    7    8    9    10
+      r1  A  A  i12  i12  i12  i12  D    D    D    _
+      r2  B  B  B    B    B    B    E    E    E    _
+      r3  C  C  C    i32  i32  i32  i32  i32  i32  _
+      w   _  _  _    _    _    _    _    _    _    _
+    |
+    continuous.layout.map: |
+      n   1    2    3    4  5  6  7  8    9     10
+      r1  A    A    i12  D  D  D  D  i14  done  done
+      r2  i21  B    B    B  B  B  B  i23  done  done
+      r3  i31  i31  C    C  C  E  E  E    done  done
+      w   _    _    _    _  _  _  _  _    _     _
+    |
+    continuous.done: all done {class: note}
+  }
+  s10: {
+    static.layout.map: |
+      n   1  2  3    4    5    6    7    8    9    10
+      r1  A  A  i12  i12  i12  i12  D    D    D    D
+      r2  B  B  B    B    B    B    E    E    E    i23
+      r3  C  C  C    i32  i32  i32  i32  i32  i32  i32
+      w   _  _  _    _    _    _    _    _    _    _
+    |
+  }
+  # Hold the finished picture.
+  hold1: {}
+  hold2: {}
+}

@@ -34,6 +34,8 @@ memory trade off as they do.
   waste or waiting. They come from `style.d2`, `light.d2` and `dark.d2`. Keep orange to one idea per
   panel.
 - In a sequence, replies are dashed arrows (the `reply` class).
+- Animate only what moves over time, and give readers who turn motion off a still version, as
+  `docs/5-continuous-batching.md` does.
 - Keep it under 900 pixels wide, or GitHub shrinks the text.
 - Give each source a `title`, and write alt text that says what the diagram shows.
 

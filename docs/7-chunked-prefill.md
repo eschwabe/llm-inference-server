@@ -17,7 +17,7 @@ token.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="diagrams/chunks-dark.svg">
-  <img src="diagrams/chunks.svg" alt="Two timelines of active streams and one long prompt. Read whole, the prompt gives the streams one long pause. Read in three chunks, it gives them three short pauses with a token between each, and its own first token comes later.">
+  <img src="diagrams/chunks.svg" alt="Two timelines of active streams and one long prompt. Read whole, the prompt gives the streams one long pause. Read in small chunks, it gives them three short pauses with a token between each, and its own first token comes later.">
 </picture>
 
 ## The trade

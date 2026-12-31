@@ -1,5 +1,7 @@
 ...@light
 
+vars.d2-config.title: The parts of the server
+
 layout: grid {columns: 1; gap: 56}
 
 client: Client {class: part}
@@ -14,6 +16,7 @@ http: HTTP thread {
 engine: Engine thread {
   class: panel
   layout: grid {
+    widths: 1 1 1
     horizontal-gap: 96
     vertical-gap: 56
     padding: 24
@@ -31,7 +34,7 @@ engine: Engine thread {
   model -> sampler: scores
   sampler -> scheduler: next token
   model <-> cache: keys and values
-  scheduler -> cache: take and free room
+  scheduler -> cache: take room
 }
 
 client -> http.check: prompt

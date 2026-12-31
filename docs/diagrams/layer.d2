@@ -1,37 +1,42 @@
 ...@light
 
+vars.d2-config.title: One pass through the model
+
 layout: grid {columns: 1; gap: 48}
 
-ids: Token IDs {class: part}
-embed: "Embedding table: one row of numbers per token" {class: part}
+embed: "Embedding table: turns each token ID into a row of numbers" {class: part}
 layer: "One layer, repeated 28 times" {
   class: panel
+  label.near: top-left
   layout: grid {
+    widths: 1 fit 1
     horizontal-gap: 120
-    vertical-gap: 40
+    vertical-gap: 44
     padding: 24
     map: |
-      cache  attention  _
-      _      add1       _
-      _      forward    _
-      _      add2       _
+      _  in         _
+      _  attention  cache
+      _  add1       _
+      _  forward    _
+      _  add2       _
     |
   }
+  in: The row so far {class: part}
   cache: KV cache {class: part; shape: cylinder}
   attention: "Attention\nlooks back at earlier tokens" {class: key}
-  add1: "+" {class: part; shape: circle; width: fit; height: fit}
-  forward: "Feed-forward\nworks on each token alone" {class: key}
-  add2: "+" {class: part; shape: circle; width: fit; height: fit}
+  add1: "+" {class: part; shape: circle}
+  forward: "Feed-forward\nworks on each token alone" {class: busy}
+  add2: "+" {class: part; shape: circle}
 
-  cache <-> attention: keys and values
+  attention <-> cache: keys and values
+  in -> attention
+  (in -> attention)[0] -> add1: row
   attention -> add1
   add1 -> forward
   forward -> add2
-  add1 -> add2: row
+  (add1 -> forward)[0] -> add2: row
 }
 scores: "Embedding table again: 151,936 scores" {class: part}
 
-ids -> embed
-embed -> layer.attention
-embed -> layer.add1: row
+embed -> layer.in
 layer.add2 -> scores: after the last layer

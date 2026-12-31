@@ -1,5 +1,7 @@
 ...@light
 
+vars.d2-config.title: Reusing the pages of a shared start
+
 prompts: "Pages are reused up to the first difference" {
   class: panel
   layout: grid {
@@ -14,15 +16,17 @@ prompts: "Pages are reused up to the first difference" {
     |
   }
 
-  n1: 1st prompt {class: note}
-  n2: "2nd: same start" {class: note}
-  n3: "3rd: one new word in front" {class: note}
-  h1: Page 1 {class: note}
-  h2: Page 2 {class: note}
-  h3: Page 3 {class: note}
-  h4: Page 4 {class: note}
-  a*: computed {class: key}
-  b*: reused {class: busy}
-  b4: computed {class: key}
-  c*: computed {class: key}
+  n1: 1st prompt
+  n2: "2nd: same start"
+  n3: "3rd: one new word in front"
+  h1: Page 1
+  h2: Page 2
+  h3: Page 3
+  h4: Page 4
+  n*.class: note
+  h*.class: note
+  a*: computed {class: busy}
+  b*: reused {class: key}
+  b4: computed {class: busy}
+  c*: computed {class: busy}
 }

@@ -1,5 +1,7 @@
 ...@light
 
+vars.d2-config.title: Whole and chunked prefill
+
 layout: grid {columns: 1; gap: 24}
 
 whole: "Whole prompt: one long pause for everyone else" {
@@ -36,4 +38,4 @@ chunks: "Chunks: short pauses, but a later first token" {
 *.a*: token {class: busy}
 *.i*: pause {class: idle}
 *.p*.class: key
-*.f: first {class: key}
+*.f: token {class: key}

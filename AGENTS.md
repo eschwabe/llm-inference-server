@@ -31,9 +31,11 @@ memory trade off as they do.
   memory. Steps that read well as a list stay a list.
 - One idea per diagram, said in its headings.
 - Colors carry meaning. Orange is the part to look at, blue is ordinary work, and a dashed outline is
-  waste or waiting. They come from `style.d2`, `light.d2` and `dark.d2`.
+  waste or waiting. They come from `style.d2`, `light.d2` and `dark.d2`. Keep orange to one idea per
+  panel.
+- In a sequence, replies are dashed arrows (the `reply` class).
 - Keep it under 900 pixels wide, or GitHub shrinks the text.
-- Write alt text that says what the diagram shows.
+- Give each source a `title`, and write alt text that says what the diagram shows.
 
 ## Commands
 

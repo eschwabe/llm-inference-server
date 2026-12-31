@@ -1,0 +1,60 @@
+...@light
+
+layout: grid {columns: 1; gap: 24}
+
+slots: "Fixed slots: room for 3 requests" {
+  class: panel
+  layout: grid {
+    widths: fit 1 1 1 1 1 1
+    gap: 4
+    padding: 16
+    map: |
+      n1  a1  a2  a3  w1  w1  w1
+      n2  b1  w2  w2  w2  w2  w2
+      n3  c1  c2  w3  w3  w3  w3
+    |
+  }
+  n1: Slot 1
+  n2: Slot 2
+  n3: Slot 3
+  w*: reserved, never used {class: idle}
+}
+pages: "The same memory in pages: 6 requests fit" {
+  class: panel
+  layout: grid {
+    widths: fit 1 1 1 1 1 1
+    gap: 4
+    padding: 16
+    map: |
+      n  a1  b1  a2  c1  d1  a3
+      _  d2  e1  x1  c2  e2  f1
+      _  x2  d3  e3  x3  x4  x5
+    |
+  }
+  n: Pool
+  x*: free {class: idle}
+}
+step: "Every step copies the pages into rows" {
+  class: panel
+  layout: grid {
+    widths: fit 1 1 1
+    gap: 4
+    padding: 16
+    map: |
+      n1  a1  a2  a3
+      n2  b1  g1  g2
+      n3  c1  c2  g3
+    |
+  }
+  n1: A's row
+  n2: B's row
+  n3: C's row
+  g*: filler {class: idle}
+}
+*.a*: A {class: key}
+*.b*: B {class: busy}
+*.c*: C {class: busy}
+*.d*: D {class: busy}
+*.e*: E {class: busy}
+*.f*: F {class: busy}
+*.n*.class: note

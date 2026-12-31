@@ -1,0 +1,40 @@
+...@light
+
+layout: grid {columns: 1; gap: 56}
+
+client: Client {class: part}
+
+http: HTTP thread {
+  class: panel
+  layout: grid {columns: 2; horizontal-gap: 160; padding: 24}
+  check: "Check the request\nserver/app.py" {class: part}
+  stream: "Stream the tokens\nserver/app.py" {class: part}
+}
+
+engine: Engine thread {
+  class: panel
+  layout: grid {
+    horizontal-gap: 96
+    vertical-gap: 56
+    padding: 24
+    map: |
+      scheduler  scheduler  scheduler
+      sampler    model      cache
+    |
+  }
+  scheduler: "Scheduler\ncore/scheduler.py" {class: key}
+  model: "Model\ncore/model.py" {class: part}
+  sampler: "Sampler\ncore/sampler.py" {class: part}
+  cache: "KV cache\ncore/cache.py" {class: part; shape: cylinder}
+
+  scheduler -> model: tokens to run
+  model -> sampler: scores
+  sampler -> scheduler: next token
+  model <-> cache: keys and values
+  scheduler -> cache: take and free room
+}
+
+client -> http.check: prompt
+http.check -> engine.scheduler: queue
+engine.scheduler -> http.stream: each new token
+http.stream -> client: events

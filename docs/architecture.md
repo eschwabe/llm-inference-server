@@ -3,60 +3,14 @@
 The server is one process with two threads that matter: one speaks HTTP, the other runs the model.
 This page shows the parts and how a request moves through them. The numbered notes explain each part.
 
-## Context
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/architecture-dark.svg">
+  <img src="diagrams/architecture.svg" alt="A client sends a prompt to the HTTP thread, which checks it and queues it for the engine thread. There the scheduler sends tokens to the model, the model gives scores to the sampler, and the sampler gives the next token back. The scheduler takes and frees room in the KV cache, which the model reads and writes. Each new token goes back through the HTTP thread to the client.">
+</picture>
 
-What the server talks to:
-
-```mermaid
----
-config:
-  layout: elk
----
-flowchart LR
-    client["Client<br/>curl or an app"]
-    files["Model files on disk"]
-    loadgen["Load generator<br/>bench/"]
-    server["This server"]
-    gpu["Apple GPU"]
-
-    client <-->|"prompt in, tokens out"| server
-    files -->|"weights and tokenizer"| server
-    loadgen -->|"timed requests"| server
-    server -->|"model steps"| gpu
-```
-
-## Components
-
-Inside the server, `server/` handles HTTP and `core/` is the engine, which knows nothing about HTTP:
-
-```mermaid
----
-config:
-  layout: elk
----
-flowchart TB
-    subgraph server["server/"]
-        app["app.py<br/>checks requests, streams tokens"]
-        engine["engine.py<br/>runs the loop on its own thread"]
-    end
-
-    subgraph core["core/"]
-        scheduler["scheduler.py<br/>picks the work for each step"]
-        model["model.py<br/>Qwen3 forward pass"]
-        cache["cache.py, batch.py<br/>keys and values of earlier tokens"]
-        sampler["sampler.py<br/>picks the next token"]
-    end
-
-    app -->|"requests, through a queue"| engine
-    engine -->|"requests, one step at a time"| scheduler
-    scheduler -->|"each new token"| app
-    scheduler -->|"take and release room"| cache
-    scheduler <-->|"tokens in, scores out"| model
-    scheduler <-->|"scores in, token out"| sampler
-    model <-->|"earlier keys and values"| cache
-```
-
-At startup, `server/weights.py` loads the weights and builds the model.
+At startup, `server/weights.py` loads the weights and builds the model. After that, the engine thread
+(`server/engine.py`) goes round one loop: the scheduler picks tokens, the model scores them, and the
+sampler chooses the next ones.
 
 A `Request` (`core/request.py`) is what the parts pass around. It holds the prompt, the settings, the
 output so far, and `emit`, the function that sends each token back to the HTTP thread.
@@ -73,38 +27,16 @@ cache, so each can be swapped without touching the rest. `--scheduler` chooses t
 
 ## The life of a request
 
-This is a streaming request. The two threads meet in only a few places: the queue going in, `emit`
-coming out, and a flag that cancels. [The streaming server](3-streaming-server.md) explains why.
+Two clients stream at once here. Prompts are read one at a time, in turns with decode steps. Once
+both are read, every decode step makes a token for both.
 
-```mermaid
-sequenceDiagram
-    participant C as Client
-    participant H as HTTP thread
-    participant E as Engine thread
-    participant M as Model and cache
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/request-dark.svg">
+  <img src="diagrams/request.svg" alt="Client A sends a prompt, which the HTTP thread queues. The engine thread reads it and A gets its first token. Client B's prompt arrives, and the engine makes one more token for A before it reads it and B gets its first token. Then, until each is done, one decode step makes a token for both clients.">
+</picture>
 
-    C->>H: POST /v1/completions
-    H->>H: Turn text into tokens, check limits
-    H->>E: Put the request in the queue
-    Note over E: Waits until the cache has room
-    E->>M: Prefill: run the prompt
-    M-->>E: Scores for the next token
-    E-->>H: emit the first token
-    H-->>C: data: first token
-    loop Until an end token or max_tokens
-        E->>M: Decode: run the newest token
-        M-->>E: Scores for the next token
-        E-->>H: emit the token
-        H-->>C: data: next token
-    end
-    E-->>H: emit the finish reason
-    H-->>C: data: finish reason, then [DONE]
-    Note over E: Frees the room before its next step
-    opt If the client disconnects at any point
-        H->>E: Mark the request as cancelled
-        Note over E: Drops it before its next step
-    end
-```
+The two threads meet in only a few places: the queue going in, `emit` coming out, and a flag that
+cancels. If a client disconnects, the HTTP thread sets the flag and the engine drops the request
+before its next step. [The streaming server](3-streaming-server.md) explains why.
 
-Other requests share these steps: with batching, one decode step makes a token for each of them.
 [Continuous batching](5-continuous-batching.md) shows how the engine picks each step.

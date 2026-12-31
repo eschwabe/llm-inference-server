@@ -1,0 +1,28 @@
+...@light
+
+prompts: "Pages are reused up to the first difference" {
+  class: panel
+  layout: grid {
+    widths: fit 1 1 1 1
+    gap: 4
+    padding: 16
+    map: |
+      _   h1  h2  h3  h4
+      n1  a1  a2  a3  a4
+      n2  b1  b2  b3  b4
+      n3  c1  c2  c3  c4
+    |
+  }
+
+  n1: 1st prompt {class: note}
+  n2: "2nd: same start" {class: note}
+  n3: "3rd: one new word in front" {class: note}
+  h1: Page 1 {class: note}
+  h2: Page 2 {class: note}
+  h3: Page 3 {class: note}
+  h4: Page 4 {class: note}
+  a*: computed {class: key}
+  b*: reused {class: busy}
+  b4: computed {class: key}
+  c*: computed {class: key}
+}

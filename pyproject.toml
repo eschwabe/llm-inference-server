@@ -23,6 +23,9 @@ dev = [
     "ruff==0.17.8",
     "transformers==5.27.1",
 ]
+docs = [
+    "d2lang==0.12.1",
+]
 
 [tool.uv]
 package = false

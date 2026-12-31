@@ -1,0 +1,37 @@
+...@light
+
+layout: grid {columns: 1; gap: 48}
+
+ids: Token IDs {class: part}
+embed: "Embedding table: one row of numbers per token" {class: part}
+layer: "One layer, repeated 28 times" {
+  class: panel
+  layout: grid {
+    horizontal-gap: 120
+    vertical-gap: 40
+    padding: 24
+    map: |
+      cache  attention  _
+      _      add1       _
+      _      forward    _
+      _      add2       _
+    |
+  }
+  cache: KV cache {class: part; shape: cylinder}
+  attention: "Attention\nlooks back at earlier tokens" {class: key}
+  add1: "+" {class: part; shape: circle; width: fit; height: fit}
+  forward: "Feed-forward\nworks on each token alone" {class: key}
+  add2: "+" {class: part; shape: circle; width: fit; height: fit}
+
+  cache <-> attention: keys and values
+  attention -> add1
+  add1 -> forward
+  forward -> add2
+  add1 -> add2: row
+}
+scores: "Embedding table again: 151,936 scores" {class: part}
+
+ids -> embed
+embed -> layer.attention
+embed -> layer.add1: row
+layer.add2 -> scores: after the last layer

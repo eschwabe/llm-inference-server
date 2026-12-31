@@ -15,32 +15,13 @@ engine loop does one thing per step:
 Steps 2 and 3 take turns when both have work, so a steady stream of new prompts slows the active
 requests but can't stop them.
 
-```mermaid
----
-config:
-  layout: elk
----
-flowchart TB
-    free["Drop cancelled requests, free the slots of finished ones"]
-    admit["Give the first in the queue a slot, if one is free and no prompt is pending"]
-    pending{"Is a prompt pending?"}
-    turn{"Is it the prompt's turn, or is nobody decoding?"}
-    active{"Is anyone<br/>decoding?"}
-    prefill["Prefill:<br/>run the prompt"]
-    decode["Decode: one token for every request past its prompt"]
-    idle(["Nothing to do:<br/>wait for a request"])
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/batching-dark.svg">
+  <img src="diagrams/batching.svg" alt="Five requests in three slots. With static batching, slots sit idle until the longest request in the group is done, and the work takes 10 steps. With continuous batching, waiting requests take a slot soon after it is free, and the same work takes 8 steps.">
+</picture>
 
-    free -->|"then"| admit
-    admit -->|"then"| pending
-    pending -->|"yes"| turn
-    pending -->|"no"| active
-    turn -->|"yes"| prefill
-    turn -->|"no"| decode
-    active -->|"yes"| decode
-    active -->|"no"| idle
-```
-
-A pending prompt is one that has a slot but hasn't been run yet.
+Each column is one decode step. The steps that read prompts aren't drawn. Continuous batching reads
+one prompt between decode steps, so its slots fill one at a time.
 
 Rows of different lengths can share a step because each row has its own position and its own mask.
 Nothing is padded: a row's tokens start at column 0 of its slot, and the mask hides what lies beyond

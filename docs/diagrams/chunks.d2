@@ -1,0 +1,39 @@
+...@light
+
+layout: grid {columns: 1; gap: 24}
+
+whole: "Whole prompt: one long pause for everyone else" {
+  class: panel
+  layout: grid {
+    widths: fit 1 1 1 1 1 1 1 1 1 1
+    gap: 4
+    padding: 8
+    map: |
+      n1  a1  i1  i1  i1  i1  i1  i1  a2  a3  a4
+      n2  _   p1  p1  p1  p1  p1  p1  f   _   _
+    |
+  }
+  p1: reads the whole prompt
+}
+chunks: "Chunks: short pauses, but a later first token" {
+  class: panel
+  layout: grid {
+    widths: fit 1 1 1 1 1 1 1 1 1 1
+    gap: 4
+    padding: 8
+    map: |
+      n1  a1  i1  i1  a2  i2  i2  a3  i3  i3  a4
+      n2  _   p1  p1  _   p2  p2  _   p3  p3  f
+    |
+  }
+  p1: 1st chunk
+  p2: 2nd chunk
+  p3: 3rd chunk
+}
+
+*.n1: Active streams {class: note}
+*.n2: Long prompt {class: note}
+*.a*: token {class: busy}
+*.i*: pause {class: idle}
+*.p*.class: key
+*.f: first {class: key}

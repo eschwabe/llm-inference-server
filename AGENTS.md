@@ -24,15 +24,16 @@ memory trade off as they do.
 
 ## Diagrams
 
-- Draw them in Mermaid inside the Markdown, and update them when the code they show changes.
-- At most 12 nodes. Past that, split the diagram.
-- Label every arrow.
-- Keep context (what the server talks to) and detail (what is inside a part) in separate diagrams.
-- Use `flowchart` with `subgraph` for structure, `sequenceDiagram` for order in time and
-  `stateDiagram-v2` for states. No icon packs, because GitHub doesn't load them.
-- Put `layout: elk` in the front matter of a flowchart whose arrows branch or join. Viewers without
-  ELK fall back to the older layout, so check that the diagram reads well in both.
-- Draw a plain chain top to bottom. GitHub's zoom buttons cover the end of a short, wide diagram.
+- Sources are D2 files in `docs/diagrams/`. GitHub doesn't draw D2, so each one is also committed as
+  a light and a dark SVG. When the code a diagram shows changes, update the diagram and its alt text,
+  run `scripts.draw_diagrams` and look at both.
+- Draw what words explain badly: how parts connect, what happens over time, or what sits where in
+  memory. Steps that read well as a list stay a list.
+- One idea per diagram, said in its headings.
+- Colors carry meaning. Orange is the part to look at, blue is ordinary work, and a dashed outline is
+  waste or waiting. They come from `style.d2`, `light.d2` and `dark.d2`.
+- Keep it under 900 pixels wide, or GitHub shrinks the text.
+- Write alt text that says what the diagram shows.
 
 ## Commands
 
@@ -44,4 +45,5 @@ uv run pytest                     # everything but the slow tests
 uv run pytest -m weights          # the real model, slow tests included: minutes
 uv run pytest -m "not weights"    # tiny model only, seconds
 uv run ruff check . && uv run ruff format .
+uv run --only-group docs python -m scripts.draw_diagrams
 ```

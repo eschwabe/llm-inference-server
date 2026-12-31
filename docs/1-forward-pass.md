@@ -17,35 +17,13 @@ Then the row is compared with every row of the embedding table, which gives 151,
 uses the same table for input and output, so the file's separate output layer is a copy and the
 loader drops it.
 
-The whole pass:
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagrams/layer-dark.svg">
+  <img src="diagrams/layer.svg" alt="Token IDs are looked up in the embedding table. In each of 28 layers, attention looks back at earlier tokens through the KV cache and its result is added to the row, then feed-forward works on each token alone and its result is added too. The final row is compared with the embedding table again, for 151,936 scores.">
+</picture>
 
-```mermaid
-flowchart TB
-    ids["Token IDs"] -->|"look up"| embedding["Embedding table"]
-    embedding -->|"one row per token"| layers["28 layers"]
-    layers -->|"final rows"| again["RMSNorm, then<br/>embedding table again"]
-    again -->|"compare"| scores["151,936 scores"]
-```
-
-Inside one layer, the row itself skips ahead to each **add**, so each part only adds to it:
-
-```mermaid
----
-config:
-  layout: elk
----
-flowchart TB
-    before["Row from the layer before"] -->|"copy"| prepare["RMSNorm, then make query, key and value"]
-    prepare -->|"new key and value"| cache[("KV cache<br/>from milestone 2")]
-    prepare -->|"query"| attention["Attention"]
-    cache -->|"all keys and values so far"| attention
-    attention -->|"change to the row"| add1(("add"))
-    before -->|"row, unchanged"| add1
-    add1 -->|"copy"| ff["RMSNorm, then<br/>feed-forward"]
-    ff -->|"change to the row"| add2(("add"))
-    add1 -->|"row, unchanged"| add2
-    add2 -->|"new row"| after["Next layer"]
-```
+The arrows marked **row** skip ahead, so each part only adds to the row. The KV cache arrives in
+milestone 2.
 
 Four details distinguish Qwen3 from a textbook transformer:
 

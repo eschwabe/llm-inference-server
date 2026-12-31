@@ -1,0 +1,45 @@
+...@light
+
+layout: grid {columns: 1; gap: 24}
+
+static: "Static: a group runs until its longest request is done" {
+  class: panel
+  layout: grid {
+    widths: fit 1 1 1 1 1 1 1 1 1 1
+    gap: 4
+    padding: 16
+    map: |
+      n   1  2  3   4   5   6   7   8   9   10
+      r1  A  A  ia  ia  ia  ia  D   D   D   D
+      r2  B  B  B   B   B   B   E   E   E   ie
+      r3  C  C  C   ic  ic  ic  io  io  io  io
+    |
+  }
+}
+continuous: "Continuous: a free slot goes to the next request" {
+  class: panel
+  layout: grid {
+    widths: fit 1 1 1 1 1 1 1 1 1 1
+    gap: 4
+    padding: 16
+    map: |
+      n   1   2   3   4  5  6  7  8   9     10
+      r1  A   A   i3  D  D  D  D  i4  done  done
+      r2  i1  B   B   B  B  B  B  i2  done  done
+      r3  i5  i5  C   C  C  E  E  E   done  done
+    |
+  }
+  done: all done
+}
+
+*.*.class: note
+*.n: Step
+*.r1: Slot 1
+*.r2: Slot 2
+*.r3: Slot 3
+*.A.class: busy
+*.B.class: busy
+*.C.class: busy
+*.D.class: key
+*.E.class: key
+*.i*: idle {class: idle}

@@ -1,0 +1,29 @@
+...@light
+
+layout: sequence {numbered: false}
+
+a: Client A {class: part}
+b: Client B {class: part}
+http: HTTP thread {class: part}
+engine: Engine thread {class: key}
+
+a -> http: prompt
+http -> engine: queue
+engine.one: "Prefill: read A's prompt" {shape: page; class: busy}
+engine -> http: A's first token
+http -> a: A's first token
+b -> http: prompt
+http -> engine: queue
+engine.next: "Decode: one step for A" {shape: page; class: busy}
+engine -> http: A's next token
+http -> a: A's next token
+engine.two: "Prefill: read B's prompt" {shape: page; class: busy}
+engine -> http: B's first token
+http -> b: B's first token
+loop: Until each is done {
+  shape: edge-group
+  engine.three: "Decode: one step for both" {shape: page; class: busy}
+  engine -> http: a token for each
+  http -> a: next token
+  http -> b: next token
+}
